@@ -303,11 +303,18 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.match(pricing.text, /Free for 5 estimates a month\. Unlimited: \$19\/month or \$149\/year\./);
     assert.doesNotMatch(pricing.text, /See Monthly|See Yearly|completely free/i);
 
-    const help = await req("/help");
-    assert.match(help.text, /does not send texts/);
-    assert.match(help.text, /\$19\/month/);
-    assert.match(help.text, /\$149\/year/);
-    assert.match(help.text, /Checkout is not connected|Paid checkout is not connected yet/);
+    const helpRedirect = await req("/help");
+    assert.equal(helpRedirect.status, 301);
+    assert.equal(helpRedirect.headers.get("location"), "/how-it-works");
+
+    const hiw = await req("/how-it-works");
+    assert.equal(hiw.status, 200);
+    assert.match(hiw.text, /does not send texts/);
+    assert.match(hiw.text, /\$19\/month/);
+    assert.match(hiw.text, /\$149\/year/);
+    assert.match(hiw.text, /BreadcrumbList/);
+    assert.match(hiw.text, /What KovaQuote does not do/);
+    assert.doesNotMatch(hiw.text, /7-day trial/i);
 
     const logo = await req("/logo.svg");
     assert.equal(logo.status, 200);

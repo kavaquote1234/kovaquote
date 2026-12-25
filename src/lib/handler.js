@@ -72,6 +72,7 @@ import {
 } from "./store.js";
 import { renderDesignGallery, renderDesignVersion } from "../views/designs.js";
 import { renderHomePage as renderMarketingHomePage } from "../views/marketing/home.js";
+import { renderHowItWorksPage } from "../views/marketing/howItWorks.js";
 import {
   renderAuthPage,
   renderEstimateBuilderPage,
@@ -195,9 +196,8 @@ function isOwnerPath(pathname) {
 function robotsTxt() {
   return `User-agent: *
 Allow: /
-Allow: /welcome
+Allow: /how-it-works
 Allow: /pricing
-Allow: /help
 Allow: /signup
 Allow: /login
 Allow: /terms
@@ -219,7 +219,7 @@ Sitemap: ${canonicalBaseUrl()}/sitemap.xml
 
 function sitemapXml() {
   const base = canonicalBaseUrl();
-  const pages = ["/", "/welcome", "/pricing", "/help", "/signup", "/login", "/terms", "/privacy"];
+  const pages = ["/", "/how-it-works", "/pricing", "/signup", "/login", "/terms", "/privacy"];
   const urls = pages
     .map((path) => `  <url><loc>${base}${path === "/" ? "/" : path}</loc></url>`)
     .join("\n");
@@ -378,8 +378,11 @@ export async function handleRequest(request) {
     if (method === "GET" && pathname === "/welcome") {
       return applyHeaders(new Response(null, { status: 301, headers: { location: "/", "cache-control": "public, max-age=3600" } }), request);
     }
+    if (method === "GET" && pathname === "/how-it-works") {
+      return applyHeaders(html(renderHowItWorksPage()), request);
+    }
     if (method === "GET" && pathname === "/help") {
-      return applyHeaders(html(renderHelpPage({ user })), request);
+      return applyHeaders(new Response(null, { status: 301, headers: { location: "/how-it-works", "cache-control": "public, max-age=3600" } }), request);
     }
     if (method === "GET" && pathname === "/pricing") {
       const notice =
