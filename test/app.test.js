@@ -258,27 +258,41 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
   }
 
   test("visitor landing, pricing, help, logo, and design drafts", async () => {
-    const landing = await req("/welcome");
+    const welcomeRedirect = await req("/welcome");
+    assert.equal(welcomeRedirect.status, 301);
+    assert.equal(welcomeRedirect.headers.get("location"), "/");
+
+    const landing = await req("/");
     assert.equal(landing.status, 200);
     assert.match(landing.text, /KovaQuote/);
-    assert.match(landing.text, /Start free/);
-    assert.match(landing.text, /Your customer pays you directly/);
-    assert.match(landing.text, /You mark the invoice paid/);
-    assert.match(landing.text, /5 estimates/);
-    assert.match(landing.text, /Free for 5 estimates a month\. Unlimited: \$19\/month or \$149\/year\./);
-    assert.match(landing.text, /rel="canonical" href="https:\/\/kovaquote\.test\/welcome"/);
-    assert.match(landing.text, /property="og:url" content="https:\/\/kovaquote\.test\/welcome"/);
-    assert.doesNotMatch(landing.text, /kovaquote\.apps\.grok\.bot|completely free/i);
-    assert.match(landing.text, /Log in/);
-    assert.match(landing.text, /cleaners/i);
-    assert.match(landing.text, /landscapers/i);
-    assert.match(landing.text, /tutors/i);
-    assert.match(landing.text, /repair shops/i);
-    assert.match(landing.text, /\/screens\/estimate\.png/);
-    assert.doesNotMatch(landing.text, /hero-desk|phone-estimate|biz-chip|data-demo-step|class="reveal"/);
-    assert.doesNotMatch(landing.text, /Maple Ridge|Deck board|window cleaning|Christmas lights/i);
-    assert.doesNotMatch(landing.text, /QuotePing|EstimateLark|Your app|Colton|Volos|Provo|Utah/i);
+    assert.match(landing.text, /Send a quote in 4&nbsp;minutes\./);
+    assert.match(landing.text, /Start a free quote/);
+    assert.match(landing.text, /Book a demo/);
+    assert.match(landing.text, /Free for 5 quotes a month\. No card\./);
+    assert.match(landing.text, /\[\[PROOF:/);
+    assert.match(landing.text, /rel="canonical" href="https:\/\/kovaquote\.test\/"/);
+    assert.match(landing.text, /property="og:url" content="https:\/\/kovaquote\.test\/"/);
+    assert.match(landing.text, /\/marketing\.css/);
+    assert.match(landing.text, /\/marketing\.js/);
+    assert.match(landing.text, /\/fonts\/instrument-serif-400\.woff2/);
+    assert.match(landing.text, /\/screens\/estimate\.avif/);
+    assert.match(landing.text, /\/screens\/estimate\.webp/);
     assert.match(landing.text, /logo-mark\.svg/);
+    assert.doesNotMatch(landing.text, /fonts\.googleapis\.com|fonts\.gstatic\.com/);
+    assert.doesNotMatch(landing.text, /kovaquote\.apps\.grok\.bot|completely free/i);
+    assert.doesNotMatch(landing.text, /QuotePing|EstimateLark|Your app|Colton|Volos|Provo|Utah/i);
+
+    for (const [assetPath, expectedType] of [
+      ["/marketing.css", /text\/css/],
+      ["/marketing.js", /javascript/],
+      ["/fonts/instrument-serif-400.woff2", /font\/woff2/],
+      ["/screens/estimate.avif", /image\/avif/],
+      ["/screens/estimate.webp", /image\/webp/],
+    ]) {
+      const asset = await req(assetPath);
+      assert.equal(asset.status, 200, assetPath);
+      assert.match(asset.headers.get("content-type") || "", expectedType, assetPath);
+    }
 
     const pricing = await req("/pricing");
     assert.match(pricing.text, /Free/);
@@ -542,7 +556,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.equal(loggedOut.status, 401);
     const home = await req("/");
     assert.equal(home.status, 200);
-    assert.match(home.text, /Start free/);
+    assert.match(home.text, /Start a free quote/);
 
     const missing = await req("/e/this-token-is-not-real-aaaa");
     assert.equal(missing.status, 404);
@@ -675,7 +689,10 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.match(page.text, /&lt;script&gt;/);
     assert.doesNotMatch(page.text, /<script>alert/);
 
-    const landing = await req("/welcome");
+    const welcomeRedirect = await req("/welcome");
+    assert.equal(welcomeRedirect.status, 301);
+    assert.equal(welcomeRedirect.headers.get("location"), "/");
+    const landing = await req("/");
     assert.match(landing.text, new RegExp(APP_NAME));
     assert.doesNotMatch(landing.text, /lifetime|pay-per-use|1,000 paid|testimonial/i);
   });

@@ -71,6 +71,7 @@ import {
   updateUserSettings,
 } from "./store.js";
 import { renderDesignGallery, renderDesignVersion } from "../views/designs.js";
+import { renderHomeHeroPage } from "../views/marketingShell.js";
 import {
   renderAuthPage,
   renderEstimateBuilderPage,
@@ -101,6 +102,9 @@ const STATIC_TYPES = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".png": "image/png",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".woff2": "font/woff2",
   ".ico": "image/x-icon",
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
@@ -111,6 +115,8 @@ function serveStatic(pathname) {
   if (pathname.includes("..") || pathname.includes("\\")) return null;
   const allowed =
     pathname === "/styles.css" ||
+    pathname === "/marketing.css" ||
+    pathname === "/marketing.js" ||
     pathname === "/app.js" ||
     pathname === "/favicon.svg" ||
     pathname === "/favicon.ico" ||
@@ -122,8 +128,10 @@ function serveStatic(pathname) {
     pathname === "/icon-192.png" ||
     pathname === "/icon-512.png" ||
     pathname === "/manifest.webmanifest" ||
-    /^\/screens\/[a-z0-9._-]+\.png$/.test(pathname) ||
-    /^\/photos\/[a-z0-9._-]+\.(jpg|jpeg|png|svg)$/.test(pathname);
+    /^\/fonts\/[a-z0-9._-]+\.woff2$/.test(pathname) ||
+    /^\/screens\/[a-z0-9._-]+\.(avif|webp|png)$/.test(pathname) ||
+    /^\/og\/[a-z0-9._-]+\.(png|webp)$/.test(pathname) ||
+    /^\/photos\/[a-z0-9._-]+\.(jpg|jpeg|png|svg|webp|avif)$/.test(pathname);
   if (!allowed) return null;
   const fileName = pathname === "/favicon.ico" ? "favicon.svg" : pathname.slice(1);
   const filePath = path.join(PUBLIC_DIR, fileName);
@@ -133,7 +141,7 @@ function serveStatic(pathname) {
     status: 200,
     headers: {
       "content-type": STATIC_TYPES[ext] || "application/octet-stream",
-      "cache-control": "public, max-age=300",
+      "cache-control": ext === ".woff2" ? "public, max-age=31536000, immutable" : "public, max-age=300",
     },
   });
 }
@@ -365,10 +373,10 @@ export async function handleRequest(request) {
     }
 
     if (method === "GET" && (pathname === "/" && !user)) {
-      return applyHeaders(html(renderLandingPage({ user, billingReady })), request);
+      return applyHeaders(html(renderHomeHeroPage()), request);
     }
     if (method === "GET" && pathname === "/welcome") {
-      return applyHeaders(html(renderLandingPage({ user, billingReady })), request);
+      return applyHeaders(new Response(null, { status: 301, headers: { location: "/", "cache-control": "public, max-age=3600" } }), request);
     }
     if (method === "GET" && pathname === "/help") {
       return applyHeaders(html(renderHelpPage({ user })), request);
