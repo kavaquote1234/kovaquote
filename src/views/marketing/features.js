@@ -74,7 +74,7 @@ export function renderFeaturesHubPage() {
           <span>Features</span>
         </nav>
         <h1 id="features-heading" class="hiw-statement">Four tools to price the work, get it signed, and get paid.</h1>
-        <p class="lead hiw-lead">Built for 1&ndash;15 person service crews working off a phone between jobs.</p>
+        <p class="lead hiw-lead">Built for 1&ndash;10 person service crews working off a phone between jobs.</p>
       </div>
     </section>
 

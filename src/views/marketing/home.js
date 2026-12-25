@@ -90,7 +90,7 @@ export function renderHomePage() {
       <div class="container">
         <div class="hero-grid">
           <div class="hero-copy">
-            <p class="eyebrow">For 1&ndash;15 person service businesses</p>
+            <p class="eyebrow">For 1&ndash;10 person service businesses</p>
             <h1 id="hero-heading" class="display-h1 hero-title">Send a quote in 4&nbsp;minutes.</h1>
             <p class="lead hero-sub">Price the job on your phone and get it signed.</p>
             <div class="hero-actions">

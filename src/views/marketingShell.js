@@ -159,7 +159,7 @@ export function marketingShell({
           <img class="brand-mark" src="/logo-mark.svg" alt="" width="32" height="32">
           <span class="footer-brand-name">${escapeHtml(APP_NAME)}</span>
         </a>
-        <p class="footer-tagline">Phone-first quoting and zero-fee invoicing for 1–15 person service businesses.</p>
+        <p class="footer-tagline">Phone-first quoting and zero-fee invoicing for 1–10 person service businesses.</p>
       </div>
 
       <div class="footer-grid">
@@ -232,7 +232,7 @@ export function renderHomeHeroPage() {
       <div class="container">
         <div class="hero-grid">
           <div class="hero-copy">
-            <p class="eyebrow">For 1&ndash;15 person service businesses</p>
+            <p class="eyebrow">For 1&ndash;10 person service businesses</p>
             <h1 id="hero-heading" class="display-h1 hero-title">Send a quote in 4&nbsp;minutes.</h1>
             <p class="lead hero-sub">Price the job on your phone and get it signed.</p>
             <div class="hero-actions">

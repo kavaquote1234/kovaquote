@@ -101,7 +101,7 @@ export function renderCustomersHubPage() {
 
   return marketingShell({
     title: "Customer stories — KovaQuote",
-    description: "See how 1 to 15 person service crews quote on site, get signed approvals, and collect 0%-fee invoices with KovaQuote. Free for 5 quotes a month.",
+    description: "See how 1 to 10 person service crews quote on site, get signed approvals, and collect 0%-fee invoices with KovaQuote. Free for 5 quotes a month.",
     canonicalPath: "/customers",
     currentPath: "/customers",
     bodyHtml,
@@ -326,7 +326,7 @@ const COMPARISONS = {
     themTitle: "When Jobber is the better fit",
     themPoints: [
       "You run 15+ trucks and need multi-crew route optimization and GPS dispatch.",
-      "You want an all-in-one CRM with recurring contract scheduling and automated client emails.",
+      "You want a bundled CRM with recurring contract scheduling and automated client emails.",
       "You prefer built-in credit card processing and are fine paying 2.9% + 30c per job.",
     ],
     usTitle: "When KovaQuote is the better fit",

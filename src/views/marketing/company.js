@@ -325,8 +325,8 @@ export function renderContactPage({ error = "", values = {} } = {}) {
                 <select class="field-input" id="demo-crew" name="crew_size">
                   <option value="1 (solo)"${values.crew_size === "1 (solo)" ? " selected" : ""}>1 (solo)</option>
                   <option value="2-5"${values.crew_size === "2-5" ? " selected" : ""}>2&ndash;5 staff</option>
-                  <option value="6-15"${values.crew_size === "6-15" ? " selected" : ""}>6&ndash;15 staff</option>
-                  <option value="16+"${values.crew_size === "16+" ? " selected" : ""}>16+ staff</option>
+                  <option value="6-10"${values.crew_size === "6-10" ? " selected" : ""}>6&ndash;10 staff</option>
+                  <option value="11+"${values.crew_size === "11+" ? " selected" : ""}>11+ staff</option>
                 </select>
               </div>
             </div>

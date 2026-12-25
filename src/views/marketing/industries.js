@@ -238,7 +238,7 @@ export function renderIndustriesHubPage() {
         <nav class="breadcrumb mono" aria-label="Breadcrumb">
           <a href="/">Home</a><span aria-hidden="true">/</span><span>Industries</span>
         </nav>
-        <h1 id="ind-hub-heading" class="hiw-statement">Built for 1&ndash;15 person crews that price work on site.</h1>
+        <h1 id="ind-hub-heading" class="hiw-statement">Built for 1&ndash;10 person crews that price work on site.</h1>
         <p class="lead hiw-lead">Pick your trade to see sample line items, field objections, and how zero-fee direct invoicing fits your ticket size.</p>
       </div>
     </section>
