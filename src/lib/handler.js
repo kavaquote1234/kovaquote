@@ -76,6 +76,7 @@ import { renderHowItWorksPage } from "../views/marketing/howItWorks.js";
 import { renderMarketingPricingPage } from "../views/marketing/pricing.js";
 import { renderFeaturesHubPage, renderFeaturePage } from "../views/marketing/features.js";
 import { renderIndustriesHubPage, renderIndustryPage } from "../views/marketing/industries.js";
+import { renderCustomersHubPage, renderCaseStudyPage, renderSwitchPage, renderComparePage } from "../views/marketing/compare.js";
 import {
   renderAuthPage,
   renderEstimateBuilderPage,
@@ -415,6 +416,20 @@ export async function handleRequest(request) {
     const industryMatch = pathname.match(/^\/industries\/(plumbing|electrical|hvac|landscaping|cleaning)$/);
     if (method === "GET" && industryMatch) {
       return applyHeaders(html(renderIndustryPage(industryMatch[1])), request);
+    }
+    if (method === "GET" && pathname === "/customers") {
+      return applyHeaders(html(renderCustomersHubPage()), request);
+    }
+    const csMatch = pathname.match(/^\/customers\/(plumbing-owner|exterior-crew)$/);
+    if (method === "GET" && csMatch) {
+      return applyHeaders(html(renderCaseStudyPage(csMatch[1])), request);
+    }
+    if (method === "GET" && pathname === "/switch") {
+      return applyHeaders(html(renderSwitchPage()), request);
+    }
+    const cmpMatch = pathname.match(/^\/compare\/(jobber|joist)$/);
+    if (method === "GET" && cmpMatch) {
+      return applyHeaders(html(renderComparePage(cmpMatch[1])), request);
     }
     if (method === "GET" && pathname === "/how-it-works") {
       return applyHeaders(html(renderHowItWorksPage()), request);
