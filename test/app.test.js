@@ -329,6 +329,20 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       assert.match(fRes.text, /Start a free quote/, featPath);
     }
 
+    for (const indPath of [
+      "/industries",
+      "/industries/plumbing",
+      "/industries/electrical",
+      "/industries/hvac",
+      "/industries/landscaping",
+      "/industries/cleaning",
+    ]) {
+      const iRes = await req(indPath);
+      assert.equal(iRes.status, 200, indPath);
+      assert.match(iRes.text, /BreadcrumbList/, indPath);
+      assert.match(iRes.text, /Start a free quote/, indPath);
+    }
+
     const logo = await req("/logo.svg");
     assert.equal(logo.status, 200);
     const favicon = await req("/favicon.svg");

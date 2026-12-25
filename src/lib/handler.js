@@ -75,6 +75,7 @@ import { renderHomePage as renderMarketingHomePage } from "../views/marketing/ho
 import { renderHowItWorksPage } from "../views/marketing/howItWorks.js";
 import { renderMarketingPricingPage } from "../views/marketing/pricing.js";
 import { renderFeaturesHubPage, renderFeaturePage } from "../views/marketing/features.js";
+import { renderIndustriesHubPage, renderIndustryPage } from "../views/marketing/industries.js";
 import {
   renderAuthPage,
   renderEstimateBuilderPage,
@@ -200,6 +201,7 @@ function robotsTxt() {
 Allow: /
 Allow: /how-it-works
 Allow: /features
+Allow: /industries
 Allow: /pricing
 Allow: /signup
 Allow: /login
@@ -230,6 +232,12 @@ function sitemapXml() {
     "/features/invoicing",
     "/features/payments",
     "/features/follow-up",
+    "/industries",
+    "/industries/plumbing",
+    "/industries/electrical",
+    "/industries/hvac",
+    "/industries/landscaping",
+    "/industries/cleaning",
     "/pricing",
     "/signup",
     "/login",
@@ -400,6 +408,13 @@ export async function handleRequest(request) {
     const featureMatch = pathname.match(/^\/features\/(quotes|invoicing|payments|follow-up)$/);
     if (method === "GET" && featureMatch) {
       return applyHeaders(html(renderFeaturePage(featureMatch[1])), request);
+    }
+    if (method === "GET" && pathname === "/industries") {
+      return applyHeaders(html(renderIndustriesHubPage()), request);
+    }
+    const industryMatch = pathname.match(/^\/industries\/(plumbing|electrical|hvac|landscaping|cleaning)$/);
+    if (method === "GET" && industryMatch) {
+      return applyHeaders(html(renderIndustryPage(industryMatch[1])), request);
     }
     if (method === "GET" && pathname === "/how-it-works") {
       return applyHeaders(html(renderHowItWorksPage()), request);
