@@ -316,6 +316,19 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.match(hiw.text, /What KovaQuote does not do/);
     assert.doesNotMatch(hiw.text, /7-day trial/i);
 
+    for (const featPath of [
+      "/features",
+      "/features/quotes",
+      "/features/invoicing",
+      "/features/payments",
+      "/features/follow-up",
+    ]) {
+      const fRes = await req(featPath);
+      assert.equal(fRes.status, 200, featPath);
+      assert.match(fRes.text, /BreadcrumbList/, featPath);
+      assert.match(fRes.text, /Start a free quote/, featPath);
+    }
+
     const logo = await req("/logo.svg");
     assert.equal(logo.status, 200);
     const favicon = await req("/favicon.svg");

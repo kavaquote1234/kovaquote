@@ -2243,3 +2243,197 @@ textarea {
   line-height: 1.55;
   color: var(--ink-muted);
 }
+
+/* === Feature & Industry Pages (Gate 4.4 & 4.5) === */
+.feat-hero {
+  padding-top: var(--s-48);
+  padding-bottom: var(--s-64);
+}
+
+@media (min-width: 1024px) {
+  .feat-hero {
+    padding-top: var(--s-64);
+    padding-bottom: var(--s-96);
+  }
+}
+
+.feat-split {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--s-48);
+  align-items: center;
+}
+
+@media (min-width: 1024px) {
+  .feat-split {
+    grid-template-columns: 7fr 5fr;
+    gap: var(--s-64);
+  }
+}
+
+.feat-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+
+.feat-title {
+  margin: 0;
+}
+
+.feat-body {
+  margin: var(--s-16) 0 var(--s-24);
+  font-size: var(--t-16);
+  line-height: 1.55;
+  color: var(--ink-muted);
+  max-width: 58ch;
+}
+
+.feat-media {
+  display: flex;
+  justify-content: center;
+}
+
+.feat-shot-frame {
+  margin: 0;
+  width: 100%;
+  max-width: 360px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-card);
+  overflow: hidden;
+  background-color: var(--paper);
+}
+
+.feat-shot-img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.feat-example-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--s-48);
+  align-items: start;
+}
+
+@media (min-width: 1024px) {
+  .feat-example-grid {
+    grid-template-columns: 7fr 5fr;
+    gap: var(--s-64);
+  }
+}
+
+.example-quote-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  border-top: 1px solid var(--rule-heavy);
+}
+
+.example-quote-table th,
+.example-quote-table td {
+  padding: var(--s-12) var(--s-8);
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--t-13);
+  vertical-align: top;
+}
+
+@media (min-width: 640px) {
+  .example-quote-table th,
+  .example-quote-table td {
+    padding: var(--s-12) var(--s-16);
+    font-size: var(--t-16);
+  }
+}
+
+.example-quote-table th:first-child,
+.example-quote-table td:first-child {
+  padding-left: 0;
+}
+
+.example-quote-table th:last-child,
+.example-quote-table td:last-child {
+  padding-right: 0;
+}
+
+.example-quote-table thead th {
+  font-family: var(--font-mono);
+  font-size: var(--t-11);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.example-quote-table tfoot th,
+.example-quote-table tfoot td {
+  border-top: 1px solid var(--rule-heavy);
+  border-bottom: none;
+  font-weight: 600;
+  color: var(--ink);
+  padding-top: var(--s-16);
+}
+
+.num-col {
+  text-align: right;
+  white-space: nowrap;
+}
+
+@media (min-width: 1024px) {
+  .limits-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Payments math table on dark ink band */
+.math-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.math-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  border-top: 1px solid var(--hairline-inv);
+}
+
+.math-table th,
+.math-table td {
+  padding: var(--s-16) var(--s-12);
+  border-bottom: 1px solid var(--hairline-inv);
+  font-size: var(--t-13);
+  color: var(--paper);
+}
+
+@media (min-width: 640px) {
+  .math-table th,
+  .math-table td {
+    padding: var(--s-16) var(--s-24);
+    font-size: var(--t-16);
+  }
+}
+
+.math-table th:first-child,
+.math-table td:first-child {
+  padding-left: 0;
+}
+
+.math-table thead th {
+  font-family: var(--font-mono);
+  font-size: var(--t-11);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-on-dark-muted);
+}
+
+.math-footnote {
+  margin: var(--s-24) 0 0;
+  font-size: var(--t-11);
+  line-height: 1.5;
+  color: var(--ink-on-dark-muted);
+  max-width: 72ch;
+}
