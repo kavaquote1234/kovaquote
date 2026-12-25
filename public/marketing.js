@@ -80,4 +80,28 @@
     );
     for (const el of reveals) io.observe(el);
   }
+  /* Pricing billing cadence switch (Monthly / Yearly, no slider) */
+  const switchEl = document.querySelector("[data-billing-switch]");
+  if (switchEl) {
+    const opts = Array.from(switchEl.querySelectorAll("[data-billing-opt]"));
+    const monthlyEls = Array.from(document.querySelectorAll("[data-price-monthly]"));
+    const yearlyEls = Array.from(document.querySelectorAll("[data-price-yearly]"));
+    const planInput = document.querySelector("[data-billing-plan-input]");
+    const planSubmit = document.querySelector("[data-billing-submit]");
+    function setPeriod(period) {
+      const isYearly = period === "yearly";
+      for (const btn of opts) {
+        const active = btn.getAttribute("data-billing-opt") === period;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      }
+      for (const el of monthlyEls) el.hidden = isYearly;
+      for (const el of yearlyEls) el.hidden = !isYearly;
+      if (planInput) planInput.value = period;
+      if (planSubmit) planSubmit.textContent = isYearly ? "Upgrade to Unlimited ($149/yr)" : "Upgrade to Unlimited ($19/mo)";
+    }
+    for (const btn of opts) {
+      btn.addEventListener("click", () => setPeriod(btn.getAttribute("data-billing-opt")));
+    }
+  }
 })();

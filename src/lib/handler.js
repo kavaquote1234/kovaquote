@@ -73,6 +73,7 @@ import {
 import { renderDesignGallery, renderDesignVersion } from "../views/designs.js";
 import { renderHomePage as renderMarketingHomePage } from "../views/marketing/home.js";
 import { renderHowItWorksPage } from "../views/marketing/howItWorks.js";
+import { renderMarketingPricingPage } from "../views/marketing/pricing.js";
 import {
   renderAuthPage,
   renderEstimateBuilderPage,
@@ -391,7 +392,7 @@ export async function handleRequest(request) {
           : url.searchParams.get("checkout") === "unavailable"
             ? "Checkout is not connected yet."
             : "";
-      return applyHeaders(html(renderPricingPage({ user, billingReady, notice })), request);
+      return applyHeaders(html(renderMarketingPricingPage({ user, billingReady, notice })), request);
     }
     if (method === "GET" && pathname === "/terms") {
       return applyHeaders(html(renderTermsPage({ user })), request);
