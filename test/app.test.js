@@ -2308,6 +2308,40 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     const checkout = await req("/billing/checkout", { method: "POST", cookie, form: { plan: "monthly" } });
     assert.equal(checkout.status, 200);
     assert.match(checkout.text, /Checkout is not connected yet/);
+    assert.match(checkout.text, /Two plans\. Zero payment cut\./);
+  });
+
+  test("CSP form-action allows Stripe Checkout and Billing Portal redirects", async () => {
+    const cookie = await signupAndLogin("csp-billing@example.com", "CSP Billing Co");
+    for (const pathname of ["/", "/pricing", "/settings", "/health"]) {
+      const res = await req(pathname, { cookie });
+      const csp = res.headers.get("content-security-policy") || "";
+      assert.match(
+        csp,
+        /form-action 'self' https:\/\/checkout\.stripe\.com https:\/\/billing\.stripe\.com/,
+        `Expected Stripe form-action CSP on ${pathname}`,
+      );
+    }
+  });
+
+  test("login next parameter redirects safely to /pricing and rejects external URLs", async () => {
+    const email = "login-next@example.com";
+    const password = "password123";
+    await req("/signup", { method: "POST", form: { email, password, business_name: "Login Next Co" } });
+
+    const loginPage = await req("/login?next=/pricing");
+    assert.equal(loginPage.status, 200);
+    assert.match(loginPage.text, /name="next" value="\/pricing"/);
+
+    const loginOk = await req("/login", { method: "POST", form: { email, password, next: "/pricing" } });
+    assert.equal(loginOk.status, 303);
+    assert.equal(loginOk.headers.get("location"), "/pricing");
+
+    for (const bad of ["https://evil.com", "//evil.com", "/\\evil.com"]) {
+      const badRes = await req("/login", { method: "POST", form: { email, password, next: bad } });
+      assert.equal(badRes.status, 303);
+      assert.equal(badRes.headers.get("location"), "/");
+    }
   });
 
   test("canonical public base URL defaults to kovaquote.com and ignores Host", async () => {

@@ -76,7 +76,7 @@ function renderUnlimitedAction({ user, billingReady }) {
   }
   if (!user) {
     return `<a class="btn btn-primary btn-sm" href="/signup">Start a free quote</a>
-      <p class="pricing-checkout-note"><a class="link-underlined" href="/login">Sign in to upgrade</a></p>`;
+      <p class="pricing-checkout-note"><a class="link-underlined" href="/login?next=/pricing">Sign in to upgrade</a></p>`;
   }
   if (user.plan === "monthly" || user.plan === "yearly") {
     return `<p class="pricing-checkout-note mono">Current plan: ${escapeHtml(user.plan)}.</p>

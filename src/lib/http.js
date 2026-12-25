@@ -55,7 +55,7 @@ export function securityHeaders(request) {
     "cross-origin-opener-policy": "same-origin",
     "x-dns-prefetch-control": "off",
     "content-security-policy":
-      "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'",
+      "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; form-action 'self' https://checkout.stripe.com https://billing.stripe.com; frame-ancestors 'none'; base-uri 'self'",
   };
   if (isHttpsRequest(request)) {
     headers["strict-transport-security"] = "max-age=31536000; includeSubDomains";

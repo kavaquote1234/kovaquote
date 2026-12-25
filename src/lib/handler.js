@@ -321,6 +321,13 @@ function customerHtml(body, status = 200) {
   return html(body, status, { "x-robots-tag": "noindex, nofollow" });
 }
 
+function safeNextPath(value) {
+  const raw = String(value || "").trim();
+  if (!raw || raw.length > 200) return "";
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\") || /[\r\n]/.test(raw)) return "";
+  return raw;
+}
+
 export async function handleRequest(request) {
   const url = new URL(request.url);
   const pathname = url.pathname;
@@ -611,12 +618,13 @@ export async function handleRequest(request) {
 
     if (pathname === "/login") {
       if (method === "GET") {
-        if (user) return applyHeaders(redirect("/"), request);
+        const next = safeNextPath(url.searchParams.get("next"));
+        if (user) return applyHeaders(redirect(next || "/"), request);
         const notice =
           url.searchParams.get("notice") === "signup"
             ? "If this email can be used, the account is ready. Log in to continue."
             : "";
-        return applyHeaders(html(renderAuthPage({ mode: "login", notice })), request);
+        return applyHeaders(html(renderAuthPage({ mode: "login", notice, values: { next } })), request);
       }
       if (method === "POST") {
         const ip = clientIp(request);
@@ -631,6 +639,7 @@ export async function handleRequest(request) {
         }
         const body = await readBody(request);
         const email = typeof body.email === "string" ? body.email : "";
+        const next = safeNextPath(body.next);
         const ipKey = clientKey(request, email);
         const delayKey = emailDelayKey(email);
         const existingLock = ipKey ? await getLoginLock(ipKey) : { locked: false, failCount: 0 };
@@ -638,7 +647,7 @@ export async function handleRequest(request) {
           await sleep(loginDelayMs(existingLock.failCount, true));
           const message = "Too many tries from this network. Wait 15 minutes and try again.";
           if (wantsJson(request)) return applyHeaders(json({ error: message }, 429), request);
-          return applyHeaders(html(renderAuthPage({ mode: "login", error: message, values: { email } }), 429), request);
+          return applyHeaders(html(renderAuthPage({ mode: "login", error: message, values: { email, next } }), 429), request);
         }
         const authed = await authenticateUser(body.email, body.password);
         if (!authed) {
@@ -652,14 +661,14 @@ export async function handleRequest(request) {
             : "Email or password did not match.";
           const status = blocked ? 429 : 401;
           if (wantsJson(request)) return applyHeaders(json({ error: message }, status), request);
-          return applyHeaders(html(renderAuthPage({ mode: "login", error: message, values: { email } }), status), request);
+          return applyHeaders(html(renderAuthPage({ mode: "login", error: message, values: { email, next } }), status), request);
         }
         if (delayKey) await clearLoginFailures(delayKey);
         if (ipKey) await clearLoginFailures(ipKey);
         const sess = await createSession(authed.id);
         const headers = { "set-cookie": sessionCookie(sess.token, request) };
         if (wantsJson(request)) return applyHeaders(json({ user: authed }, 200, headers), request);
-        return applyHeaders(redirect("/", headers), request);
+        return applyHeaders(redirect(next || "/", headers), request);
       }
     }
 
@@ -774,23 +783,38 @@ export async function handleRequest(request) {
 
     if (pathname === "/billing/checkout" && method === "POST") {
       const body = await readBody(request);
+      if (user.plan === "monthly" || user.plan === "yearly") {
+        if (user.stripe_customer_id && billingReady) {
+          try {
+            const portal = await createPortalSession({ user, request });
+            return applyHeaders(redirect(portal.url), request);
+          } catch {
+            return applyHeaders(redirect("/settings"), request);
+          }
+        }
+        return applyHeaders(redirect("/settings"), request);
+      }
       try {
         const session = await createCheckoutSession({ user, plan: body.plan, request });
         return applyHeaders(redirect(session.url), request);
       } catch (err) {
         if (err.code === "CHECKOUT_UNAVAILABLE" || !billingReady) {
-          return applyHeaders(html(renderPricingPage({ user, billingReady: false, notice: "Checkout is not connected yet." })), request);
+          return applyHeaders(html(renderMarketingPricingPage({ user, billingReady: false, notice: "Checkout is not connected yet." })), request);
         }
-        return applyHeaders(html(renderPricingPage({ user, billingReady, notice: err.message }), err.statusCode || 400), request);
+        const status = err.statusCode && err.statusCode < 500 ? err.statusCode : 500;
+        const notice = status < 500 ? err.message : "Could not start checkout right now. Please try again.";
+        return applyHeaders(html(renderMarketingPricingPage({ user, billingReady, notice }), status), request);
       }
     }
     if (pathname === "/billing/portal" && method === "POST") {
       try {
         const session = await createPortalSession({ user, request });
         return applyHeaders(redirect(session.url), request);
-      } catch {
+      } catch (err) {
         const savedItems = await listSavedItems(user.id);
-        return applyHeaders(html(renderSettingsPage({ user, savedItems, billingReady, error: "Checkout is not connected yet." })), request);
+        const unavailable = err?.code === "CHECKOUT_UNAVAILABLE" || !billingReady;
+        const error = unavailable ? "Checkout is not connected yet." : "Could not open billing settings right now. Please try again.";
+        return applyHeaders(html(renderSettingsPage({ user, savedItems, billingReady, error }), unavailable ? 200 : 500), request);
       }
     }
 

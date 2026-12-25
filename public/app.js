@@ -156,7 +156,7 @@
     async function autosave() {
       const payload = collect();
       const hasLine = payload.items.some((it) => it.description || it.price);
-      if (!hasLine) return;
+      if (!hasLine) return false;
       try {
         if (!estimateId) {
           const res = await fetch("/api/estimates", {
@@ -167,7 +167,7 @@
           const data = await res.json();
           if (!res.ok) {
             if (status) status.textContent = data.error || "Could not autosave.";
-            return;
+            return false;
           }
           estimateId = String(data.estimate.id);
           form.setAttribute("data-estimate-id", estimateId);
@@ -183,13 +183,15 @@
           const data = await res.json();
           if (!res.ok) {
             if (status) status.textContent = data.error || "Could not autosave.";
-            return;
+            return false;
           }
           if (totalEl) totalEl.textContent = formatMoney(data.estimate.total_cents);
         }
         if (status) status.textContent = "Saved";
+        return true;
       } catch {
         if (status) status.textContent = "Autosave paused";
+        return false;
       }
     }
 
@@ -211,8 +213,8 @@
       submitting = true;
       clearTimeout(timer);
       try {
-        await queueSave();
-        if (estimateId) {
+        const saved = await queueSave();
+        if (saved && estimateId) {
           window.location.href = "/estimates/" + estimateId;
           return;
         }

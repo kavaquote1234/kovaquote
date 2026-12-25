@@ -265,6 +265,7 @@ export function renderAuthPage({ mode, error, notice, values = {}, resetLink = "
           ? `<p class="center-note"><a class="btn btn-primary btn-full" href="/login">Continue to log in</a></p>`
           : `<form method="POST" action="${isSignup ? "/signup" : isForgot ? "/forgot" : isReset ? "/reset" : "/login"}">
         ${sourceFields}
+        ${!isSignup && !isForgot && !isReset && values.next ? `<input type="hidden" name="next" value="${escapeHtml(values.next)}">` : ""}
         ${
           isSignup
             ? `<div class="field"><label for="business_name">Business name</label><input id="business_name" name="business_name" required maxlength="120" value="${escapeHtml(values.business_name || "")}"></div>`

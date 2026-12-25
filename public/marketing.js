@@ -24,7 +24,7 @@
   }
 
   document.addEventListener("click", (e) => {
-    if (!e.target.closest(".nav-item")) closeAllDropdowns(null);
+    if (!(e.target instanceof Element) || !e.target.closest(".nav-item")) closeAllDropdowns(null);
   });
 
   const mobileBtn = document.querySelector("[data-mobile-toggle]");
