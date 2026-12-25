@@ -270,7 +270,8 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.match(landing.text, /Start free &mdash; no card/);
     assert.doesNotMatch(landing.text, /Book a demo/i);
     assert.match(landing.text, /Free for 5 quotes a month\. No card\./);
-    assert.match(landing.text, /\[\[PROOF:/);
+    assert.doesNotMatch(landing.text, /\[\[PROOF|Verified figures/);
+    assert.match(landing.text, /The essentials/);
     assert.match(landing.text, /rel="canonical" href="https:\/\/kovaquote\.test\/"/);
     assert.match(landing.text, /property="og:url" content="https:\/\/kovaquote\.test\/"/);
     assert.match(landing.text, /\/marketing\.css/);

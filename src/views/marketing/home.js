@@ -106,10 +106,15 @@ export function renderHomePage() {
       </div>
     </section>
 
-    <section class="proof-strip" aria-label="Usage figures">
+    <section class="proof-strip" aria-label="The essentials">
       <div class="container proof-strip-inner">
-        <span class="proof-strip-label">Verified figures</span>
-        <span class="proof-strip-marker">[[PROOF: 3 real figures needed &mdash; quotes sent, median send time, approval rate]]</span>
+        <span class="proof-strip-label">The essentials</span>
+        <ul class="proof-strip-facts mono">
+          <li>$0 free plan, 5 quotes a month, no card</li>
+          <li>$19/mo unlimited</li>
+          <li>18 trades</li>
+          <li>1-tap quote to invoice</li>
+        </ul>
       </div>
     </section>
 
@@ -179,17 +184,22 @@ export function renderHomePage() {
 
     <section class="band band-paper" aria-labelledby="customer-quote-heading">
       <div class="container">
-        <p class="eyebrow" id="customer-quote-heading">From the field</p>
-        <div class="customer-quote-wrap">
-          <blockquote class="customer-quote-text">[[PROOF: 1 real customer quote needed &mdash; 2 sentences, 1 number, name, business, town, 72px square photo]]</blockquote>
-          <div class="customer-quote-meta">
-            <div class="customer-photo-slot mono" aria-hidden="true">72&times;72</div>
-            <div class="customer-meta-text">
-              <span class="mono t-muted">[[PROOF: Owner name, Trade business, Town]]</span>
-              <a class="link-underlined" href="/customers">Read customer stories</a>
-            </div>
+        <p class="eyebrow" id="customer-quote-heading">Simple on purpose</p>
+        <div class="limits-grid limits-grid-3 simple-grid">
+          <div class="limit-item">
+            <h3 class="limit-title">Send from the truck</h3>
+            <p class="limit-body">Build the quote on your phone and text the link from your own number before you leave the driveway.</p>
+          </div>
+          <div class="limit-item">
+            <h3 class="limit-title">Approved on any phone</h3>
+            <p class="limit-body">Your customer opens the link, types a name, and taps approve. No account and no app download.</p>
+          </div>
+          <div class="limit-item">
+            <h3 class="limit-title">One tap to invoice</h3>
+            <p class="limit-body">Turn an approved quote into an invoice in one tap, with the payment methods you already use.</p>
           </div>
         </div>
+        <div class="simple-grid-link"><a class="link-underlined" href="/customers">See trade workflows</a></div>
       </div>
     </section>
 

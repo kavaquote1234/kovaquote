@@ -2666,3 +2666,56 @@ textarea {
   line-height: 1.6;
   color: var(--ink-muted);
 }
+
+
+/* === Essentials strip and simple highlight grids (replaces unfinished proof slots) === */
+.proof-strip-facts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8) var(--s-24);
+  font-size: var(--t-13);
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.proof-strip-facts li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-24);
+}
+
+.proof-strip-facts li + li::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background-color: var(--ink-muted);
+  align-self: center;
+  flex: 0 0 4px;
+}
+
+@media (max-width: 640px) {
+  .proof-strip-facts li + li::before {
+    display: none;
+  }
+}
+
+.simple-grid {
+  margin-top: var(--s-24);
+}
+
+.simple-grid-link {
+  margin-top: var(--s-32);
+}
+
+.origin-copy {
+  margin-top: var(--s-16);
+  max-width: 680px;
+}
+
+.cs-proof-slot {
+  max-width: 720px;
+}

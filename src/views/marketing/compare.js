@@ -7,13 +7,13 @@ const CASE_STUDIES = {
   "plumbing-owner": {
     slug: "plumbing-owner",
     trade: "Plumbing",
-    title: "Residential plumbing shop case study",
-    metaTitle: "Plumbing owner case study — KovaQuote",
-    metaDesc: "How a small residential plumbing crew quotes water heaters and service calls on site with 0% payment fees. Proof slot pending owner verification.",
-    eyebrow: "Case study 01 / Plumbing",
-    proofSummary: "[[PROOF: Owner name, Plumbing company, Town, crew size, verified monthly quote volume and approval speed]]",
-    proofQuote: "[[PROOF: 2-sentence real quote from plumbing owner with 1 measured number]]",
-    proofResult: "[[PROOF: Verified time saved per quote and card fees avoided per month]]",
+    title: "Residential plumbing workflow",
+    metaTitle: "Plumbing workflow — KovaQuote",
+    metaDesc: "A sample plumbing workflow in KovaQuote: quote water heaters and service calls on site, get a signed approval from one text link, and invoice with 0% payment fees.",
+    eyebrow: "Workflow example 01 / Plumbing",
+    proofSummary: "Water heaters, valves, and service calls quoted in the basement and signed before the work starts.",
+    proofQuote: "The quote is built on site, sent as one text link, and approved with a typed name. One tap then turns the approved quote into an invoice.",
+    proofResult: "Workflow example built from the steps in KovaQuote.",
     workflow: [
       ["01", "Price in the basement", "Saved parts and labor rates let the tech build a water-heater or valve quote in four minutes before leaving."],
       ["02", "Signed before cutting pipe", "Homeowner taps Approve estimate from one text link with no login, locking a timestamped scope."],
@@ -23,13 +23,13 @@ const CASE_STUDIES = {
   "exterior-crew": {
     slug: "exterior-crew",
     trade: "Exterior and cleaning",
-    title: "Exterior washing and gutter crew case study",
-    metaTitle: "Exterior crew case study — KovaQuote",
-    metaDesc: "How a small exterior washing and gutter crew sends quotes from the truck and tracks unpaid invoices oldest first. Proof slot pending verification.",
-    eyebrow: "Case study 02 / Exterior crew",
-    proofSummary: "[[PROOF: Owner name, Exterior care company, Town, crew size, verified weekly bids sent and close rate]]",
-    proofQuote: "[[PROOF: 2-sentence real quote from exterior crew owner with 1 measured number]]",
-    proofResult: "[[PROOF: Verified follow-up speed and monthly unpaid balance reduction]]",
+    title: "Exterior washing and gutter crew workflow",
+    metaTitle: "Exterior crew workflow — KovaQuote",
+    metaDesc: "A sample exterior washing and gutter workflow in KovaQuote: measure and quote on site, send from your own number, and track unpaid invoices oldest first.",
+    eyebrow: "Workflow example 02 / Exterior crew",
+    proofSummary: "Soft-wash and gutter bids measured and priced on the property, then sent from your own number.",
+    proofQuote: "The bid is priced while walking the property and sent from your own texting app. Approved work becomes an invoice, and unpaid invoices are listed oldest first.",
+    proofResult: "Workflow example built from the steps in KovaQuote.",
     workflow: [
       ["01", "Measure once, quote on site", "Square-footage soft-wash and gutter lines calculate automatically with tax while walking the property."],
       ["02", "Send from your real number", "Tap send to open your texting app with the private quote link ready for the homeowner."],
@@ -55,21 +55,26 @@ export function renderCustomersHubPage() {
         <nav class="breadcrumb mono" aria-label="Breadcrumb">
           <a href="/">Home</a><span aria-hidden="true">/</span><span>Customers</span>
         </nav>
-        <h1 id="cust-heading" class="hiw-statement">Real crews, verified numbers, zero invented quotes.</h1>
-        <p class="lead hiw-lead">We publish customer stories only with real names, real towns, and verified results. Slots below are marked openly until field interviews wrap.</p>
+        <h1 id="cust-heading" class="hiw-statement">How small crews quote, get approved, and get paid.</h1>
+        <p class="lead hiw-lead">Two sample trade workflows, written as the steps inside KovaQuote.</p>
       </div>
     </section>
 
     <section class="band band-raised" aria-labelledby="cust-proof-heading">
       <div class="container">
-        <p class="eyebrow" id="cust-proof-heading">Featured field quote</p>
-        <div class="customer-quote-wrap">
-          <blockquote class="customer-quote-text">[[PROOF: 1 real customer quote needed &mdash; 2 sentences, 1 number, owner name, business name, town]]</blockquote>
-          <div class="customer-quote-meta">
-            <div class="customer-photo-slot mono" aria-hidden="true">72&times;72</div>
-            <div class="customer-meta-text">
-              <span class="mono t-muted">[[PROOF: Owner name, Trade business, Town]]</span>
-            </div>
+        <p class="eyebrow" id="cust-proof-heading">The same steps in every trade</p>
+        <div class="limits-grid limits-grid-3 simple-grid">
+          <div class="limit-item">
+            <h3 class="limit-title">Quote on site</h3>
+            <p class="limit-body">Add labor, parts, and quantities on your phone while the job is in front of you.</p>
+          </div>
+          <div class="limit-item">
+            <h3 class="limit-title">Text one link</h3>
+            <p class="limit-body">Send opens your own texting app with the quote link ready. The customer approves with a typed name and no login.</p>
+          </div>
+          <div class="limit-item">
+            <h3 class="limit-title">Invoice in one tap</h3>
+            <p class="limit-body">Copy the approved lines onto an invoice that lists your own payment methods. KovaQuote takes 0% of the payment.</p>
           </div>
         </div>
       </div>
@@ -78,7 +83,7 @@ export function renderCustomersHubPage() {
     <section class="band band-paper" aria-labelledby="cust-cases-heading">
       <div class="container">
         <div class="trades-head">
-          <p class="eyebrow">Case studies</p>
+          <p class="eyebrow">Workflow examples</p>
           <h2 id="cust-cases-heading" class="display-h2">How small service crews run KovaQuote.</h2>
         </div>
         <ul class="trade-list">${rows}</ul>
@@ -135,14 +140,14 @@ export function renderCaseStudyPage(slug) {
         </nav>
         <p class="eyebrow">${escapeHtml(cs.eyebrow)}</p>
         <h1 id="cs-heading" class="hiw-statement ind-ex-heading">${escapeHtml(cs.title)}</h1>
-        <div class="proof-slot cs-proof-slot">${escapeHtml(cs.proofSummary)}</div>
+        <p class="lead cs-proof-slot">${escapeHtml(cs.proofSummary)}</p>
       </div>
     </section>
 
     <section class="band band-raised" aria-labelledby="cs-flow-heading">
       <div class="container">
         <div class="trades-head">
-          <p class="eyebrow">Shipped workflow</p>
+          <p class="eyebrow">Sample workflow</p>
           <h2 id="cs-flow-heading" class="display-h2">Three steps on the job site.</h2>
         </div>
         <ul class="trade-list">${stepsHtml}</ul>
@@ -152,7 +157,7 @@ export function renderCaseStudyPage(slug) {
     <section class="band band-paper" aria-labelledby="cs-outcome-heading">
       <div class="container">
         <div class="focus-block cancel-box">
-          <p class="eyebrow" id="cs-outcome-heading">Measured outcome</p>
+          <p class="eyebrow" id="cs-outcome-heading">How it fits together</p>
           <p class="cs-quote-slot">${escapeHtml(cs.proofQuote)}</p>
           <p class="cancel-body mono">${escapeHtml(cs.proofResult)}</p>
         </div>
@@ -165,7 +170,7 @@ export function renderCaseStudyPage(slug) {
           <h2 id="cs-close-heading" class="display-h2 close-title">Run the same flow on your next five jobs.</h2>
           <div class="close-actions">
             <a class="btn btn-primary" href="/signup">Start a free quote</a>
-            <a class="link-underlined" href="/customers">Back to customer stories</a>
+            <a class="link-underlined" href="/customers">Back to trade workflows</a>
           </div>
           <p class="hero-friction">Free for 5 quotes a month. No card.</p>
         </div>

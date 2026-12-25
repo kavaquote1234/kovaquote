@@ -263,10 +263,15 @@ export function renderHomeHeroPage() {
       </div>
     </section>
 
-    <section class="proof-strip" aria-label="Usage figures">
+    <section class="proof-strip" aria-label="The essentials">
       <div class="container proof-strip-inner">
-        <span class="proof-strip-label">Verified figures</span>
-        <span class="proof-strip-marker">[[PROOF: 3 real figures needed &mdash; quotes sent, median send time, approval rate]]</span>
+        <span class="proof-strip-label">The essentials</span>
+        <ul class="proof-strip-facts mono">
+          <li>$0 free plan, 5 quotes a month, no card</li>
+          <li>$19/mo unlimited</li>
+          <li>18 trades</li>
+          <li>1-tap quote to invoice</li>
+        </ul>
       </div>
     </section>
   `;

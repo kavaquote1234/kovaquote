@@ -109,10 +109,14 @@ export function renderAboutPage() {
     <section class="band band-paper" aria-labelledby="origin-heading">
       <div class="container">
         <div class="focus-block cancel-box">
-          <p class="eyebrow" id="origin-heading">Origin story</p>
-          <p class="cs-quote-slot">[[PROOF: founder origin story &mdash; 3&ndash;4 sentences, real town, real photo]]</p>
+          <p class="eyebrow" id="origin-heading">Built for small crews</p>
+          <div class="origin-copy">
+            <p class="problem-p">KovaQuote is built for solo and small service businesses that are tired of bloated enterprise software.</p>
+            <p class="problem-p">Most crews need a few things done well: a clear quote, a signed approval, and a paid invoice.</p>
+            <p class="problem-p">So KovaQuote keeps a short set of fast, clean tools that work from the truck on any phone.</p>
+            <p class="problem-p">There is no long setup and no training course. You sign up and send your first quote.</p>
+          </div>
           <div class="customer-quote-meta">
-            <div class="customer-photo-slot mono" aria-hidden="true">72&times;72</div>
             <div class="customer-meta-text">
               <span class="mono t-muted">Direct support: <a class="link-underlined" href="mailto:kovaquoteapp@gmail.com">kovaquoteapp@gmail.com</a></span>
             </div>
