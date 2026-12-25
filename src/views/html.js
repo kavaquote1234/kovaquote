@@ -152,6 +152,24 @@ export function buildSmsHref(contact, bodyText) {
   return `sms:${encodeURIComponent(phone)}?&body=${encodeURIComponent(bodyText)}`;
 }
 
+export function buildMailtoHref(email, subject, bodyText) {
+  const to = String(email || "").trim();
+  const safeTo = /^[^\s@?&#]+@[^\s@?&#]+\.[^\s@?&#]+$/.test(to) ? encodeURIComponent(to).replace(/%40/g, "@") : "";
+  return `mailto:${safeTo}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyText)}`;
+}
+
+// Ready-to-send message for text or email. shareUrl may be relative; the browser
+// script turns relative /e/ links into the full address.
+export function estimateSendMessage({ customerName, businessName, docNumber, jobSite, totalLabel, shareUrl }) {
+  const lines = [
+    `Hi${customerName ? " " + customerName : ""}, here is estimate #${docNumber} from ${businessName}.`,
+  ];
+  if (jobSite) lines.push(`Job site: ${jobSite}`);
+  lines.push(`Total: ${totalLabel}`);
+  lines.push(`Review and approve it here: ${shareUrl}`);
+  return lines.join("\n");
+}
+
 function head(title, { robots = "", canonicalPath = "" } = {}) {
   const fullTitle = title ? `${title} · ${APP_NAME}` : APP_NAME;
   const canonical = canonicalPath ? `${canonicalBaseUrl()}${canonicalPath}` : "";

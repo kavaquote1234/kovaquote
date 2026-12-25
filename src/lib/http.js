@@ -305,7 +305,10 @@ export function submittedFormValues(body) {
   };
   return {
     customer_name: str(body.customer_name),
-    customer_contact: str(body.customer_contact),
+    customer_contact: str(body.customer_phone !== undefined ? body.customer_phone : body.customer_contact),
+    customer_email: str(body.customer_email),
+    job_site: str(body.job_site),
+    send_via: str(body.send_via),
     job_title: str(body.job_title),
     not_included: str(body.not_included),
     valid_until: str(body.valid_until),

@@ -151,6 +151,8 @@ function snapshotFromEstimate(est) {
   return {
     customer_name: est.customer_name || "",
     job_title: est.job_title || "",
+    // Only present when set, so approvals recorded before job sites existed still match.
+    ...(est.job_site ? { job_site: est.job_site } : {}),
     not_included: est.not_included || "",
     valid_until: est.valid_until || "",
     deposit_cents: est.deposit_cents ?? null,
@@ -660,9 +662,25 @@ async function assertCanCreateEstimate(user) {
   }
 }
 
+// The phone number lives in customer_contact. Accept customer_phone as an alias.
+function phoneInput(payload) {
+  if (payload.customer_phone !== undefined) return payload.customer_phone;
+  return payload.customer_contact;
+}
+
+export const SEND_CHANNELS = ["sms", "email", "both"];
+
+export function normalizeSendChannel(value) {
+  const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (raw === "text") return "sms";
+  return SEND_CHANNELS.includes(raw) ? raw : "";
+}
+
 export async function createEstimate(user, payload = {}) {
   const customerName = cleanText(payload.customer_name, 120);
-  const customerContact = cleanText(payload.customer_contact, 120);
+  const customerContact = cleanText(phoneInput(payload) ?? "", 120);
+  const customerEmail = cleanText(payload.customer_email, 200);
+  const jobSite = cleanText(payload.job_site, 240);
   const jobTitle = cleanText(payload.job_title, 160);
   const notIncluded = cleanText(payload.not_included, 500);
   const validUntil = cleanText(payload.valid_until, 40);
@@ -708,8 +726,9 @@ export async function createEstimate(user, payload = {}) {
       `INSERT INTO estimates (
         owner_id, doc_number, share_token, customer_name, customer_contact,
         job_title, not_included, valid_until, status,
-        subtotal_cents, tax_rate_bps, tax_cents, total_cents, deposit_cents
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'draft',$9,$10,$11,$12,$13)
+        subtotal_cents, tax_rate_bps, tax_cents, total_cents, deposit_cents,
+        customer_email, job_site
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'draft',$9,$10,$11,$12,$13,$14,$15)
       RETURNING id`,
       [
         user.id,
@@ -725,6 +744,8 @@ export async function createEstimate(user, payload = {}) {
         totals.tax_cents,
         totals.total_cents,
         depositCents,
+        customerEmail,
+        jobSite,
       ],
     );
     const estimateId = asInt(inserted[0].id);
@@ -753,8 +774,12 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
 
     const customerName =
       payload.customer_name !== undefined ? cleanText(payload.customer_name, 120) : existing.customer_name;
+    const phoneValue = phoneInput(payload);
     const customerContact =
-      payload.customer_contact !== undefined ? cleanText(payload.customer_contact, 120) : existing.customer_contact;
+      phoneValue !== undefined ? cleanText(phoneValue, 120) : existing.customer_contact;
+    const customerEmail =
+      payload.customer_email !== undefined ? cleanText(payload.customer_email, 200) : existing.customer_email || "";
+    const jobSite = payload.job_site !== undefined ? cleanText(payload.job_site, 240) : existing.job_site || "";
     const jobTitle = payload.job_title !== undefined ? cleanText(payload.job_title, 160) : existing.job_title;
     const notIncluded =
       payload.not_included !== undefined ? cleanText(payload.not_included, 500) : existing.not_included;
@@ -782,6 +807,7 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
     const changed =
       customerName !== existing.customer_name ||
       customerContact !== existing.customer_contact ||
+      jobSite !== (existing.job_site || "") ||
       jobTitle !== existing.job_title ||
       notIncluded !== existing.not_included ||
       validUntil !== existing.valid_until ||
@@ -820,6 +846,7 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
            status = $11, approved_at = $12, approved_by_name = $13, changed_after_approval = $14,
            decline_note = CASE WHEN $11 = 'draft' THEN '' ELSE decline_note END,
            declined_at = CASE WHEN $11 = 'draft' THEN NULL ELSE declined_at END,
+           customer_email = $17, job_site = $18,
            updated_at = NOW()
        WHERE id = $15 AND owner_id = $16`,
       [
@@ -839,6 +866,8 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
         changedAfterApproval,
         estimateId,
         ownerId,
+        customerEmail,
+        jobSite,
       ],
     );
 
@@ -861,17 +890,20 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
   return getEstimateForOwner(ownerId, savedId);
 }
 
-export async function markEstimateSent(ownerId, estimateId) {
+export async function markEstimateSent(ownerId, estimateId, channel = "") {
   const existing = await getEstimateForOwner(ownerId, estimateId);
   if (!existing) return null;
   if (!existing.customer_name) throw new Error("Add a customer name before sending.");
   if (existing.items.length === 0) throw new Error("Add at least one line item before sending.");
   if (existing.total_cents <= 0) throw new Error("Add a price above $0 before sending.");
+  const via = normalizeSendChannel(channel);
   if (existing.status === "draft" || existing.status === "changes_requested") {
     await sql(
-      "UPDATE estimates SET status = 'sent', sent_at = COALESCE(sent_at, NOW()), updated_at = NOW() WHERE id = $1 AND owner_id = $2",
-      [estimateId, ownerId],
+      "UPDATE estimates SET status = 'sent', sent_at = COALESCE(sent_at, NOW()), sent_via = CASE WHEN $3 <> '' THEN $3 ELSE sent_via END, updated_at = NOW() WHERE id = $1 AND owner_id = $2",
+      [estimateId, ownerId, via],
     );
+  } else if (via) {
+    await sql("UPDATE estimates SET sent_via = $3 WHERE id = $1 AND owner_id = $2", [estimateId, ownerId, via]);
   }
   return getEstimateForOwner(ownerId, estimateId);
 }
@@ -879,7 +911,7 @@ export async function markEstimateSent(ownerId, estimateId) {
 export async function getPublicEstimateByToken(token) {
   if (!token || typeof token !== "string") return null;
   const rows = await sql(
-    `SELECT e.id, e.doc_number, e.share_token, e.customer_name, e.job_title,
+    `SELECT e.id, e.doc_number, e.share_token, e.customer_name, e.job_title, e.job_site,
             e.not_included, e.valid_until, e.status,
             e.subtotal_cents, e.tax_rate_bps, e.tax_cents, e.total_cents, e.deposit_cents,
             e.changed_after_approval, e.decline_note, e.declined_at,
@@ -1113,8 +1145,9 @@ export async function convertEstimateToInvoice(ownerId, estimateId) {
       `INSERT INTO invoices (
         owner_id, estimate_id, doc_number, share_token,
         customer_name, customer_contact, job_title, payment_instructions, payment_methods_json,
-        status, subtotal_cents, tax_rate_bps, tax_cents, total_cents, deposit_cents
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'unpaid',$10,$11,$12,$13,$14)
+        status, subtotal_cents, tax_rate_bps, tax_cents, total_cents, deposit_cents,
+        job_site, customer_email
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'unpaid',$10,$11,$12,$13,$14,$15,$16)
       RETURNING id`,
       [
         ownerId,
@@ -1131,6 +1164,8 @@ export async function convertEstimateToInvoice(ownerId, estimateId) {
         est.tax_cents,
         est.total_cents,
         est.deposit_cents,
+        est.job_site || "",
+        est.customer_email || "",
       ],
     );
     const id = asInt(inserted[0].id);
@@ -1187,7 +1222,7 @@ export async function markInvoiceSent(ownerId, invoiceId) {
 export async function getPublicInvoiceByToken(token) {
   if (!token || typeof token !== "string") return null;
   const rows = await sql(
-    `SELECT i.id, i.doc_number, i.share_token, i.customer_name, i.job_title,
+    `SELECT i.id, i.doc_number, i.share_token, i.customer_name, i.job_title, i.job_site,
             i.payment_instructions, i.payment_methods_json, i.due_label, i.status,
             i.subtotal_cents, i.tax_rate_bps, i.tax_cents, i.total_cents, i.deposit_cents,
             i.paid_at, i.created_at, u.business_name

@@ -54,13 +54,73 @@
     el.textContent = absoluteUrl(el.textContent.trim());
   });
 
-  document.querySelectorAll('a[href^="sms:"]').forEach((link) => {
+  // iPhone, iPad, and Mac Messages expect sms:<number>&body=...; Android expects sms:<number>?body=...
+  function appleSmsDevice() {
+    const ua = navigator.userAgent || "";
+    if (/iPhone|iPad|iPod/i.test(ua)) return true;
+    if (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) return true;
+    return /Macintosh/i.test(ua) && !/Android/i.test(ua);
+  }
+
+  function smsDigits(phone) {
+    const digits = String(phone || "").replace(/[^\d+]/g, "");
+    return digits.replace(/\+/g, "").length >= 7 ? digits : "";
+  }
+
+  function smsHrefFor(phone, body) {
+    const digits = smsDigits(phone);
+    const encoded = encodeURIComponent(body);
+    if (appleSmsDevice()) return digits ? "sms:" + digits + "&body=" + encoded : "sms:&body=" + encoded;
+    return digits ? "sms:" + digits + "?body=" + encoded : "sms:?body=" + encoded;
+  }
+
+  function mailtoHrefFor(email, subject, body) {
+    const to = String(email || "").trim();
+    const safeTo = /^[^\s@?&#]+@[^\s@?&#]+\.[^\s@?&#]+$/.test(to) ? encodeURIComponent(to).replace(/%40/g, "@") : "";
+    return "mailto:" + safeTo + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+  }
+
+  function smsBodyFromHref(href) {
+    const at = href.indexOf("body=");
+    if (at < 0) return null;
+    try {
+      return decodeURIComponent(href.slice(at + 5));
+    } catch {
+      return null;
+    }
+  }
+
+  function smsPhoneFromHref(href) {
+    const rest = href.slice(4);
+    const end = rest.search(/[?&]/);
+    const raw = end < 0 ? rest : rest.slice(0, end);
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+
+  function refreshSmsLink(link) {
     const href = link.getAttribute("href") || "";
-    const marker = "body=";
-    const at = href.indexOf(marker);
+    if (!href.startsWith("sms:")) return;
+    const body = smsBodyFromHref(href);
+    if (body == null) return;
+    link.setAttribute("href", smsHrefFor(smsPhoneFromHref(href), absoluteInText(body)));
+  }
+
+  document.querySelectorAll('a[href^="sms:"]').forEach(refreshSmsLink);
+
+  document.querySelectorAll('a[href^="mailto:"]').forEach((link) => {
+    const href = link.getAttribute("href") || "";
+    const at = href.indexOf("body=");
     if (at < 0) return;
-    const body = decodeURIComponent(href.slice(at + marker.length));
-    link.setAttribute("href", href.slice(0, at + marker.length) + encodeURIComponent(absoluteInText(body)));
+    try {
+      const body = decodeURIComponent(href.slice(at + 5));
+      link.setAttribute("href", href.slice(0, at + 5) + encodeURIComponent(absoluteInText(body)));
+    } catch {
+      // Leave the original link if it cannot be decoded.
+    }
   });
 
   document.querySelectorAll("[data-print]").forEach((btn) => {
@@ -105,6 +165,8 @@
       return {
         customer_name: form.customer_name.value,
         customer_contact: form.customer_contact.value,
+        customer_email: form.customer_email ? form.customer_email.value : "",
+        job_site: form.job_site ? form.job_site.value : "",
         job_title: form.job_title.value,
         not_included: form.not_included.value,
         valid_until: form.valid_until.value || form.valid_until.getAttribute("data-legacy-valid-until") || "",
@@ -207,23 +269,196 @@
     }
 
     form.addEventListener("input", scheduleSave);
+    function chosenChannel() {
+      const checked = form.querySelector('input[name="send_via"]:checked');
+      const value = checked ? checked.value : "sms";
+      return value === "email" || value === "both" ? value : "sms";
+    }
+
+    function showSendError(message, fieldId) {
+      const box = form.querySelector("[data-send-error]");
+      if (box) {
+        box.textContent = message;
+        box.hidden = false;
+      }
+      form.querySelectorAll(".field-invalid").forEach((el) => el.classList.remove("field-invalid"));
+      const field = fieldId ? document.getElementById(fieldId) : null;
+      if (field) {
+        field.classList.add("field-invalid");
+        field.focus({ preventScroll: false });
+        field.scrollIntoView({ block: "center", behavior: "smooth" });
+      } else if (box) {
+        box.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    }
+
+    // Returns true when Save & Send can continue for the chosen channel.
+    function sendRecipientReady(channel) {
+      const phone = smsDigits(form.customer_contact ? form.customer_contact.value : "");
+      const email = String(form.customer_email ? form.customer_email.value : "").trim();
+      const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+      const needPhone = (channel === "sms" || channel === "both") && !phone;
+      const needEmail = (channel === "email" || channel === "both") && !emailOk;
+      if (!needPhone && !needEmail) return true;
+      if (needPhone && needEmail) {
+        showSendError("Add the customer's phone number and email to send by text and email, or choose Save Draft.", "customer_contact");
+      } else if (needPhone) {
+        showSendError("Add the customer's phone number to send by text, or choose Save Draft.", "customer_contact");
+      } else {
+        showSendError(email ? "Enter a valid customer email to send by email, or choose Save Draft." : "Add the customer's email to send by email, or choose Save Draft.", "customer_email");
+      }
+      return false;
+    }
+
+    form.querySelectorAll('input[name="send_via"]').forEach((input) => {
+      input.addEventListener("change", () => {
+        const box = form.querySelector("[data-send-error]");
+        if (box) box.hidden = true;
+        form.querySelectorAll(".field-invalid").forEach((el) => el.classList.remove("field-invalid"));
+      });
+    });
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (submitting) return;
+      const submitter = event.submitter;
+      const wantsSend = Boolean(submitter && submitter.getAttribute("name") === "intent" && submitter.value === "send");
+      const channel = chosenChannel();
+      if (wantsSend && !sendRecipientReady(channel)) return;
       submitting = true;
       clearTimeout(timer);
+      const destination = (id) => "/estimates/" + id + (wantsSend ? "?send=" + channel : "");
       try {
         const saved = await queueSave();
         if (saved && estimateId) {
-          window.location.href = "/estimates/" + estimateId;
+          window.location.href = destination(estimateId);
           return;
         }
       } catch {
         if (status) status.textContent = "Could not save before preview.";
       }
       submitting = false;
+      // Fall back to a normal form post, keeping which button was pressed.
+      let intentField = form.querySelector('input[type="hidden"][name="intent"]');
+      if (!intentField) {
+        intentField = document.createElement("input");
+        intentField.type = "hidden";
+        intentField.name = "intent";
+        form.appendChild(intentField);
+      }
+      intentField.value = wantsSend ? "send" : "draft";
       form.submit();
     });
+  }
+
+
+  const sendCard = document.querySelector("[data-send-card]");
+  if (sendCard) {
+    const estimateId = sendCard.getAttribute("data-estimate-id") || "";
+    const phone = sendCard.getAttribute("data-phone") || "";
+    const email = sendCard.getAttribute("data-email") || "";
+    const message = absoluteInText(sendCard.getAttribute("data-message") || "");
+    const subject = sendCard.getAttribute("data-subject") || "";
+    const action = sendCard.querySelector("[data-send-action]");
+    const steps = sendCard.querySelector("[data-send-steps]");
+    const errorBox = sendCard.querySelector("[data-send-error]");
+    const smsHref = smsHrefFor(phone, message);
+    const mailHref = mailtoHrefFor(email, subject, message);
+
+    sendCard.querySelectorAll("[data-send-step-sms], [data-banner-sms]").forEach((a) => a.setAttribute("href", smsHref));
+    sendCard.querySelectorAll("[data-send-step-mail], [data-banner-mail]").forEach((a) => a.setAttribute("href", mailHref));
+    const banner = document.querySelector("[data-send-banner]");
+    if (banner) {
+      banner.querySelectorAll("[data-banner-sms]").forEach((a) => a.setAttribute("href", smsHref));
+      banner.querySelectorAll("[data-banner-mail]").forEach((a) => a.setAttribute("href", mailHref));
+    }
+
+    function currentChannel() {
+      const checked = sendCard.querySelector('input[data-send-channel]:checked');
+      const value = checked ? checked.value : sendCard.getAttribute("data-channel") || "sms";
+      return value === "email" || value === "both" ? value : "sms";
+    }
+
+    function labelFor(channel) {
+      if (channel === "email") return "Send via Email";
+      if (channel === "both") return "Send via Email & Text";
+      return "Send via Text";
+    }
+
+    function applyChannel() {
+      const channel = currentChannel();
+      sendCard.setAttribute("data-channel", channel);
+      if (action) {
+        action.textContent = labelFor(channel);
+        action.setAttribute("href", channel === "email" ? mailHref : smsHref);
+      }
+      if (steps && channel !== "both") steps.hidden = true;
+      if (errorBox) errorBox.hidden = true;
+    }
+
+    // Marks the estimate sent without blocking the tap, so iPhone Safari keeps the
+    // user gesture and opens Messages or Mail right away.
+    function markSentInBackground(channel) {
+      if (!estimateId || sendCard.getAttribute("data-can-send") !== "1") return;
+      const url = "/api/estimates/" + estimateId + "/send";
+      const payload = JSON.stringify({ channel });
+      try {
+        if (navigator.sendBeacon) {
+          const blob = new Blob([payload], { type: "application/json" });
+          if (navigator.sendBeacon(url, blob)) return;
+        }
+      } catch {
+        // Fall through to fetch.
+      }
+      try {
+        fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: payload,
+          keepalive: true,
+          credentials: "same-origin",
+        }).catch(() => {});
+      } catch {
+        // Sending the message still works if the status update fails.
+      }
+    }
+
+    function missingNote(channel) {
+      const noPhone = !smsDigits(phone);
+      const noEmail = !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+      const notes = [];
+      if ((channel === "sms" || channel === "both") && noPhone) notes.push("No phone number is saved, so pick the contact in Messages.");
+      if ((channel === "email" || channel === "both") && noEmail) notes.push("No email is saved, so add the recipient in Mail.");
+      if (errorBox && notes.length) {
+        errorBox.textContent = notes.join(" ");
+        errorBox.hidden = false;
+      }
+    }
+
+    sendCard.querySelectorAll('input[data-send-channel]').forEach((input) => {
+      input.addEventListener("change", applyChannel);
+    });
+    applyChannel();
+
+    if (action) {
+      action.addEventListener("click", () => {
+        const channel = currentChannel();
+        markSentInBackground(channel);
+        missingNote(channel);
+        if (channel === "both" && steps) steps.hidden = false;
+      });
+    }
+
+    document.querySelectorAll("[data-send-launch], [data-send-step-sms], [data-send-step-mail], [data-send-copy]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const bannerChannel = banner ? banner.getAttribute("data-channel") : "";
+        markSentInBackground(bannerChannel || currentChannel());
+      });
+    });
+
+    if (banner && steps && banner.getAttribute("data-channel") === "both") {
+      steps.hidden = false;
+    }
   }
 
   function formatMoney(cents) {

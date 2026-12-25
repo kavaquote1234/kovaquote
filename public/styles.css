@@ -557,3 +557,73 @@ h2 { font-size: clamp(28px, 4vw, 42px); line-height: 1.05; }
   body { background: #fff; }
   .doc-card { box-shadow: none; border: 0; }
 }
+
+/* Estimate send: channel picker, send card, and saved-send banner */
+.send-label { font-size: 13px; font-weight: 700; color: var(--muted); margin: 0 0 8px; }
+.send-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(20, 33, 28, 0.04);
+  margin-bottom: 14px;
+}
+.send-choice { position: relative; display: block; min-width: 0; }
+.send-choice input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.send-choice span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  border-radius: 999px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.send-choice input:checked + span { background: var(--pine); color: var(--cream); }
+.send-choice input:focus-visible + span { outline: 2px solid var(--copper); outline-offset: 2px; }
+.send-card .btn-stack { margin-top: 4px; }
+.send-note { margin: 12px 0 0; font-size: 13px; }
+.send-error {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fdecea;
+  color: #8a1f16;
+  font-weight: 600;
+  font-size: 14px;
+}
+.field input.field-invalid { border-color: #b3261e; box-shadow: 0 0 0 3px rgba(179, 38, 30, 0.15); }
+.send-recipient { margin: 0 0 14px; }
+.send-recipient a, .send-missing { font-weight: 700; }
+.send-missing { color: var(--copper); }
+.send-edit { display: block !important; }
+.send-edit a { color: var(--muted); font-weight: 600; font-size: 13px; }
+.send-steps {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(184, 90, 34, 0.06);
+  display: grid;
+  gap: 10px;
+}
+.send-steps[hidden], .send-error[hidden] { display: none; }
+.send-steps .btn-stack { margin-top: 0; }
+.send-steps-title { margin: 0; font-weight: 800; }
+.send-banner { border: 2px solid var(--pine); }
+.send-banner .card-title { font-size: 18px; }
+.doc-details { margin: 4px 0 12px; display: grid; gap: 4px; }
+.doc-details > div { display: flex; gap: 8px; flex-wrap: wrap; }
+.doc-details dt { color: var(--muted); font-weight: 700; min-width: 64px; }
+.doc-details dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }

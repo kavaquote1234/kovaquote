@@ -19,7 +19,9 @@ import { escapeHtml } from "../lib/security.js";
 import {
   approvalRecordLine,
   brandLockup,
+  buildMailtoHref,
   buildSmsHref,
+  estimateSendMessage,
   followUpSmsBody,
   formatShortDate,
   formatValidUntil,
@@ -465,6 +467,29 @@ function lineEditor(items) {
   return rows;
 }
 
+const SEND_CHOICES = [
+  ["sms", "Text"],
+  ["email", "Email"],
+  ["both", "Both"],
+];
+
+function defaultSendChannel(src) {
+  const chosen = String(src.send_via || src.sent_via || "").toLowerCase();
+  if (chosen === "sms" || chosen === "email" || chosen === "both") return chosen;
+  const phone = String(src.customer_contact || "").replace(/[^\d+]/g, "").length >= 7;
+  const email = Boolean(String(src.customer_email || "").trim());
+  if (phone && email) return "both";
+  if (email && !phone) return "email";
+  return "sms";
+}
+
+function sendChoicePills(selected, { name = "send_via", attr = "" } = {}) {
+  return `<div class="send-choices" role="radiogroup" aria-label="Send via">${SEND_CHOICES.map(
+    ([value, label]) =>
+      `<label class="send-choice"><input type="radio" name="${name}" value="${value}"${selected === value ? " checked" : ""}${attr}><span>${label}</span></label>`,
+  ).join("")}</div>`;
+}
+
 export function renderEstimateBuilderPage({ user, estimate, savedItems, error, submitted, usage }) {
   const src = submitted || estimate || {};
   const items = submitted?.items || estimate?.items || [];
@@ -487,7 +512,9 @@ export function renderEstimateBuilderPage({ user, estimate, savedItems, error, s
     <form method="POST" action="${isEdit ? `/estimates/${estimate.id}/save` : "/estimates/save"}" data-estimate-form data-estimate-id="${isEdit ? estimate.id : ""}">
       <section class="card">
         <div class="field"><label for="customer_name">Customer name</label><input id="customer_name" name="customer_name" maxlength="120" value="${escapeHtml(src.customer_name || "")}"></div>
-        <div class="field"><label for="customer_contact">Customer phone</label><input id="customer_contact" name="customer_contact" maxlength="120" value="${escapeHtml(src.customer_contact || "")}" placeholder="Used only to open your texting app"></div>
+        <div class="field"><label for="customer_contact">Phone number</label><input id="customer_contact" name="customer_contact" type="tel" inputmode="tel" autocomplete="tel" maxlength="120" value="${escapeHtml(src.customer_contact || "")}" placeholder="For sending by text"></div>
+        <div class="field"><label for="customer_email">Email</label><input id="customer_email" name="customer_email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" maxlength="200" value="${escapeHtml(src.customer_email || "")}" placeholder="For sending by email"></div>
+        <div class="field"><label for="job_site">Job site</label><input id="job_site" name="job_site" maxlength="240" value="${escapeHtml(src.job_site || "")}" placeholder="Address — e.g. 124 Oak St, Austin TX"></div>
         <div class="field"><label for="job_title">Service</label><input id="job_title" name="job_title" maxlength="160" value="${escapeHtml(src.job_title || "")}" placeholder="What the customer is hiring you for"></div>
       </section>
       ${chips ? `<div class="saved-chip-row">${chips}</div>` : ""}
@@ -502,10 +529,20 @@ export function renderEstimateBuilderPage({ user, estimate, savedItems, error, s
         <div class="field"><label for="tax_percent">Tax %</label><input id="tax_percent" name="tax_percent" inputmode="decimal" value="${escapeHtml(src.tax_percent != null ? src.tax_percent : estimate ? formatTaxPercent(estimate.tax_rate_bps) : "")}"></div>
         <div class="field"><label for="deposit">Deposit</label><input id="deposit" name="deposit" inputmode="decimal" value="${escapeHtml(depositFieldValue(src, estimate))}"><p class="page-lead">Check your state's rules on deposits.</p></div>
       </section>
+      <section class="card send-card" data-send-form>
+        <h2 class="card-title">Send estimate</h2>
+        <p class="send-label">Send via</p>
+        ${sendChoicePills(defaultSendChannel(src))}
+        <p class="send-error" data-send-error role="alert" hidden></p>
+        <div class="btn-stack">
+          <button type="submit" name="intent" value="send" class="btn btn-primary btn-full" data-save-send>Save &amp; Send</button>
+          <button type="submit" name="intent" value="draft" class="btn btn-secondary btn-full">Save Draft</button>
+        </div>
+        <p class="page-lead send-note">Save &amp; Send saves the estimate and opens your own text or email app with the message and approval link ready. Save Draft saves without sending.</p>
+      </section>
       <div class="bottom-total-bar">
         <div class="bottom-total-top"><span>Estimate total</span><strong id="live-total-display" class="num">${formatCents(estimate?.total_cents || 0)}</strong></div>
         <p class="autosave-status" data-autosave-status>Autosave on</p>
-        <button type="submit" class="btn btn-primary btn-full">Preview & send</button>
       </div>
     </form>`;
   return layout({ title: isEdit ? "Edit estimate" : "New estimate", user, activeNav: "estimates", body, narrow: true });
@@ -664,7 +701,112 @@ function invoiceDueBanner(doc, { owner = false } = {}) {
   return `<div class="banner banner-amber">Amount due. Pay the business directly using the instructions below. This page does not collect a payment.</div>`;
 }
 
-export function renderEstimatePreviewPage({ user, estimate, baseUrl, error }) {
+function customerDetailsBlock(doc, { phone = true } = {}) {
+  const rows = [];
+  if (doc.job_site) rows.push(["Job site", escapeHtml(doc.job_site)]);
+  if (phone && doc.customer_contact) rows.push(["Phone", escapeHtml(doc.customer_contact)]);
+  if (phone && doc.customer_email) {
+    rows.push(["Email", escapeHtml(doc.customer_email)]);
+  }
+  if (!rows.length) return "";
+  return `<dl class="doc-details">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>`;
+}
+
+function sendChannelLabel(channel) {
+  if (channel === "email") return "Send via Email";
+  if (channel === "both") return "Send via Email &amp; Text";
+  return "Send via Text";
+}
+
+function sendEstimateCard({ user, estimate, shareUrl, channel, canSend }) {
+  const phone = String(estimate.customer_contact || "");
+  const email = String(estimate.customer_email || "");
+  const message = estimateSendMessage({
+    customerName: estimate.customer_name,
+    businessName: user.business_name,
+    docNumber: estimate.doc_number,
+    jobSite: estimate.job_site || "",
+    totalLabel: formatCents(estimate.total_cents),
+    shareUrl,
+  });
+  const subject = `Estimate #${estimate.doc_number} from ${user.business_name}`;
+  const smsHref = buildSmsHref(phone, message);
+  const mailHref = buildMailtoHref(email, subject, message);
+  const editHref = `/estimates/${estimate.id}/edit`;
+  const primaryHref = channel === "email" ? mailHref : smsHref;
+  const recipient = (label, value) =>
+    `<div><dt>${label}</dt><dd>${value ? escapeHtml(value) : `<span class="send-missing">Not added</span> <a href="${editHref}">Add</a>`}</dd></div>`;
+  return `<section class="card send-card" data-send-card data-estimate-id="${estimate.id}" data-channel="${channel}" data-can-send="${canSend ? "1" : "0"}" data-phone="${escapeHtml(phone)}" data-email="${escapeHtml(email)}" data-message="${escapeHtml(message)}" data-subject="${escapeHtml(subject)}" data-sms-href="${escapeHtml(smsHref)}" data-mail-href="${escapeHtml(mailHref)}">
+      <h2 class="card-title">Send Estimate</h2>
+      <p class="send-label">Send via</p>
+      ${sendChoicePills(channel, { name: "send_channel", attr: " data-send-channel" })}
+      <dl class="doc-details send-recipient">
+        ${recipient("Phone", phone)}
+        ${recipient("Email", email)}
+        <div class="send-edit"><a href="${editHref}">Edit phone, email, or job site</a></div>
+      </dl>
+      <p class="send-error" data-send-error role="alert" hidden></p>
+      ${
+        canSend
+          ? `<div class="btn-stack">
+        <a class="btn btn-primary btn-full" id="send-action-btn" data-send-action href="${escapeHtml(primaryHref)}">${sendChannelLabel(channel)}</a>
+        <button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}" data-send-copy>Copy Link</button>
+      </div>
+      <div class="send-steps" data-send-steps hidden>
+        <p class="send-steps-title">Both: send the text, then the email.</p>
+        <a class="btn btn-secondary btn-full" data-send-step-sms href="${escapeHtml(smsHref)}">1. Text opened (tap to reopen)</a>
+        <a class="btn btn-primary btn-full" data-send-step-mail href="${escapeHtml(mailHref)}">2. Open Email now &rarr;</a>
+        <button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}" data-send-copy>Copy link</button>
+      </div>`
+          : `<div class="banner banner-amber">Add a customer name, at least one line item, and a price above $0 before sending.</div>
+      <a class="btn btn-secondary btn-full" href="${editHref}">Edit estimate</a>`
+      }
+      <p class="page-lead send-note">Opens your own texting or email app with the message and approval link filled in. ${escapeHtml(APP_NAME)} does not send it for you.</p>
+    </section>`;
+}
+
+function savedSendBanner({ user, estimate, shareUrl, channel, canSend }) {
+  if (!channel) return "";
+  const message = estimateSendMessage({
+    customerName: estimate.customer_name,
+    businessName: user.business_name,
+    docNumber: estimate.doc_number,
+    jobSite: estimate.job_site || "",
+    totalLabel: formatCents(estimate.total_cents),
+    shareUrl,
+  });
+  const smsHref = escapeHtml(buildSmsHref(estimate.customer_contact, message));
+  const mailHref = escapeHtml(
+    buildMailtoHref(estimate.customer_email, `Estimate #${estimate.doc_number} from ${user.business_name}`, message),
+  );
+  const copy = `<button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}" data-send-copy>Copy link</button>`;
+  let actions;
+  if (!canSend) {
+    actions = `<p class="page-lead">Add a customer name, at least one line item, and a price above $0 before sending.</p>`;
+  } else if (channel === "both") {
+    actions = `<div class="btn-stack">
+          <a class="btn btn-primary btn-full" data-banner-sms data-send-launch="sms" href="${smsHref}">1. Open Text</a>
+          <a class="btn btn-primary btn-full" data-banner-mail data-send-launch="email" href="${mailHref}">2. Open Email now &rarr;</a>
+          ${copy}
+        </div>`;
+  } else if (channel === "email") {
+    actions = `<div class="btn-stack">
+          <a class="btn btn-primary btn-full" data-banner-mail data-send-launch="email" href="${mailHref}">Open Email</a>
+          ${copy}
+        </div>`;
+  } else {
+    actions = `<div class="btn-stack">
+          <a class="btn btn-primary btn-full" data-banner-sms data-send-launch="sms" href="${smsHref}">Open Text</a>
+          ${copy}
+        </div>`;
+  }
+  return `<section class="card send-banner" data-send-banner data-channel="${channel}">
+      <h2 class="card-title">Estimate saved! Tap below to send:</h2>
+      ${actions}
+    </section>`;
+}
+
+export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, sendChannel = "" }) {
   const shareUrl = baseUrl ? `${baseUrl}/e/${estimate.share_token}` : `/e/${estimate.share_token}`;
   const smsBody = `Hi${estimate.customer_name ? " " + estimate.customer_name : ""}, here is your estimate from ${user.business_name}: ${shareUrl}`;
   const smsHref = buildSmsHref(estimate.customer_contact, smsBody);
@@ -681,12 +823,15 @@ export function renderEstimatePreviewPage({ user, estimate, baseUrl, error }) {
   const canSend = estimate.items.length > 0 && estimate.customer_name && estimate.total_cents > 0;
   const canMarkSent = canSend && (estimate.status === "draft" || estimate.status === "changes_requested");
   const canShare = canSend && estimate.status !== "draft";
+  const channel = sendChannel || defaultSendChannel(estimate);
   const body = `
+    ${savedSendBanner({ user, estimate, shareUrl, channel: sendChannel, canSend })}
     <div class="page-head">
       <a href="/" class="back-link">${icon("arrowLeft", "icon icon-sm")} All work</a>
       <h1>Estimate #${estimate.doc_number}</h1>
       <div>${statusPill(estimate.status)}</div>
     </div>
+    ${sendEstimateCard({ user, estimate, shareUrl, channel, canSend })}
     ${error ? `<div class="banner banner-red">${escapeHtml(error)}</div>` : ""}
     ${expiredEstimateBanner(estimate, { owner: true, source: user })}
     ${estimate.status === "changes_requested" ? `<div class="banner banner-amber">Customer asked for changes: ${escapeHtml(estimate.change_request_note)}</div>` : ""}
@@ -696,6 +841,7 @@ export function renderEstimatePreviewPage({ user, estimate, baseUrl, error }) {
       <div class="doc-kicker">${escapeHtml(user.business_name)}</div>
       <h2>${escapeHtml(estimate.job_title || "Estimate")}</h2>
       <p>Prepared for ${escapeHtml(estimate.customer_name || "Customer")}</p>
+      ${customerDetailsBlock(estimate)}
       ${renderDocumentLines(estimate.items)}
       ${totalsBlock(estimate, "Total")}
       ${validUntilLine(estimate.valid_until, user)}
@@ -720,14 +866,8 @@ export function renderEstimatePreviewPage({ user, estimate, baseUrl, error }) {
       }
       ${
         canShare
-          ? `<a class="btn btn-secondary btn-full" href="${escapeHtml(smsHref)}">Send by text</a>
-             <button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}">Copy share link</button>`
+          ? `<button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}">Copy share link</button>`
           : ""
-      }
-      ${
-        canSend
-          ? ""
-          : `<div class="banner banner-amber">Add a customer name, at least one line item, and a price above $0 before sending.</div>`
       }
       ${estimate.status !== "draft" ? `<p class="share-url">${escapeHtml(shareUrl)}</p>` : `<p class="page-lead">The customer link stays closed until you mark this estimate as sent.</p>`}
       ${estimate.status === "accepted" ? `<form method="POST" action="/estimates/${estimate.id}/convert"><button class="btn btn-primary btn-full" type="submit">Turn into invoice</button></form>` : ""}
@@ -752,6 +892,7 @@ export function renderInvoicePage({ user, invoice, baseUrl }) {
       <div class="doc-kicker">${escapeHtml(user.business_name)}</div>
       <h2>${escapeHtml(invoice.job_title || "Invoice")}</h2>
       <p>Bill to ${escapeHtml(invoice.customer_name)}</p>
+      ${customerDetailsBlock(invoice)}
       ${renderDocumentLines(invoice.items)}
       ${totalsBlock(invoice, paid ? "Total paid" : "Amount due", { invoice: true })}
       <p><strong>How to pay:</strong> ${escapeHtml(invoice.payment_instructions)}</p>
@@ -784,6 +925,7 @@ export function renderPublicEstimatePage({ doc, message, error }) {
       <div class="doc-meta">Estimate #${doc.doc_number} · ${escapeHtml(STATUS_LABELS[doc.status] || doc.status)}</div>
       <h1>${escapeHtml(doc.job_title || "Estimate")}</h1>
       <p>Prepared for ${escapeHtml(doc.customer_name || "Customer")}</p>
+      ${customerDetailsBlock(doc, { phone: false })}
       ${message ? `<div class="banner banner-green">${escapeHtml(message)}</div>` : ""}
       ${error ? `<div class="banner banner-red">${escapeHtml(error)}</div>` : ""}
       ${expired ? expiredEstimateBanner(doc, { source: doc }) : ""}
@@ -829,6 +971,7 @@ export function renderPublicInvoicePage({ doc }) {
       <div class="doc-meta">Invoice #${doc.doc_number}</div>
       <h1>${escapeHtml(doc.job_title || "Invoice")}</h1>
       <p>Bill to ${escapeHtml(doc.customer_name)}</p>
+      ${customerDetailsBlock(doc, { phone: false })}
       ${paid ? `<div class="banner banner-green">Paid on ${escapeHtml(formatShortDate(doc.paid_at))}. Thank you!</div>` : invoiceDueBanner(doc)}
       ${renderDocumentLines(doc.items)}
       ${totalsBlock(doc, paid ? "Total paid" : "Amount due", { invoice: true })}

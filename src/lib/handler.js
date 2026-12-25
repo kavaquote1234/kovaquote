@@ -61,6 +61,7 @@ import {
   listUnpaidInvoices,
   listWorkspaceRecords,
   markEstimateSent,
+  normalizeSendChannel,
   markInvoiceReminded,
   markInvoiceSent,
   recordLoginFailure,
@@ -187,6 +188,71 @@ function fail(request, err, user, { api = false, customer = false } = {}) {
 
 function isRead(method) {
   return method === "GET" || method === "HEAD";
+}
+
+function estimatePayloadFromBody(body) {
+  return {
+    customer_name: body.customer_name,
+    customer_contact: body.customer_contact,
+    customer_phone: body.customer_phone,
+    customer_email: body.customer_email,
+    job_site: body.job_site,
+    job_title: body.job_title,
+    not_included: body.not_included,
+    valid_until: body.valid_until,
+    tax_percent: body.tax_percent,
+    deposit: body.deposit,
+    items: extractFormItems(body),
+  };
+}
+
+function wantsSaveAndSend(body) {
+  const intent = typeof body.intent === "string" ? body.intent.trim().toLowerCase() : "";
+  return intent === "send";
+}
+
+function phoneDigits(value) {
+  return String(value || "").replace(/[^\d+]/g, "");
+}
+
+function emailLooksValid(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || "").trim());
+}
+
+// Returns a message when the chosen channel is missing its recipient, else "".
+function sendRecipientProblem(channel, est) {
+  const needsPhone = channel === "sms" || channel === "both";
+  const needsEmail = channel === "email" || channel === "both";
+  const missingPhone = needsPhone && phoneDigits(est.customer_contact).length < 7;
+  const missingEmail = needsEmail && !emailLooksValid(est.customer_email);
+  if (missingPhone && missingEmail) return "Add the customer's phone number and email to send by text and email, or choose Save Draft.";
+  if (missingPhone) return "Add the customer's phone number to send by text, or choose Save Draft.";
+  if (missingEmail) {
+    return est.customer_email
+      ? "Enter a valid customer email to send by email, or choose Save Draft."
+      : "Add the customer's email to send by email, or choose Save Draft.";
+  }
+  return "";
+}
+
+async function finishEstimateSave(request, { user, est, body, billingReady }) {
+  if (!wantsSaveAndSend(body)) return applyHeaders(redirect(`/estimates/${est.id}`), request);
+  const channel = normalizeSendChannel(body.send_via) || "sms";
+  const problem = sendRecipientProblem(channel, est);
+  if (problem) {
+    const savedItems = await listSavedItems(user.id);
+    const submitted = { ...submittedFormValues(body), send_via: channel };
+    return applyHeaders(
+      html(renderEstimateBuilderPage({ user, estimate: est, savedItems, error: problem, submitted }), 400),
+      request,
+    );
+  }
+  try {
+    await markEstimateSent(user.id, est.id, channel);
+  } catch {
+    // Not ready to send yet (missing name, items, or price). The detail page explains what is missing.
+  }
+  return applyHeaders(redirect(`/estimates/${est.id}?send=${channel}`), request);
 }
 
 function isOwnerPath(pathname) {
@@ -862,7 +928,7 @@ export async function handleRequest(request) {
       }
     }
 
-    const apiEstMatch = pathname.match(/^\/api\/estimates\/(\d+)(?:\/(mark-sent|convert))?$/);
+    const apiEstMatch = pathname.match(/^\/api\/estimates\/(\d+)(?:\/(mark-sent|send|convert))?$/);
     if (apiEstMatch) {
       const estId = Number(apiEstMatch[1]);
       const sub = apiEstMatch[2];
@@ -881,9 +947,10 @@ export async function handleRequest(request) {
           return applyHeaders(json({ error: err.message }, err.statusCode || 400), request);
         }
       }
-      if (sub === "mark-sent" && method === "POST") {
+      if ((sub === "mark-sent" || sub === "send") && method === "POST") {
         try {
-          const est = await markEstimateSent(user.id, estId);
+          const body = await readBody(request);
+          const est = await markEstimateSent(user.id, estId, body.channel ?? body.send_via ?? "");
           if (!est) return applyHeaders(json({ error: "Not found." }, 404), request);
           return applyHeaders(json({ estimate: est }), request);
         } catch (err) {
@@ -946,17 +1013,8 @@ export async function handleRequest(request) {
     if (method === "POST" && pathname === "/estimates/save") {
       const body = await readBody(request);
       try {
-        const est = await createEstimate(user, {
-          customer_name: body.customer_name,
-          customer_contact: body.customer_contact,
-          job_title: body.job_title,
-          not_included: body.not_included,
-          valid_until: body.valid_until,
-          tax_percent: body.tax_percent,
-          deposit: body.deposit,
-          items: extractFormItems(body),
-        });
-        return applyHeaders(redirect(`/estimates/${est.id}`), request);
+        const est = await createEstimate(user, estimatePayloadFromBody(body));
+        return finishEstimateSave(request, { user, est, body, billingReady });
       } catch (err) {
         if (err.statusCode === 402) {
           const usage = await getPlanUsage(user);
@@ -985,9 +1043,21 @@ export async function handleRequest(request) {
       const sub = estRoute[2];
       const recordId = estRoute[3];
       if (!sub && method === "GET") {
-        const est = await getEstimateForOwner(user.id, estId);
+        let est = await getEstimateForOwner(user.id, estId);
         if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
-        return applyHeaders(html(renderEstimatePreviewPage({ user, estimate: est, baseUrl })), request);
+        const sendChannel = normalizeSendChannel(url.searchParams.get("send"));
+        if (sendChannel && (est.status === "draft" || est.status === "changes_requested")) {
+          // Save & Send lands here. Open the customer link now so it works when the message arrives.
+          try {
+            est = (await markEstimateSent(user.id, estId, sendChannel)) || est;
+          } catch {
+            // Not ready to send; the page shows what is missing.
+          }
+        }
+        return applyHeaders(
+          html(renderEstimatePreviewPage({ user, estimate: est, baseUrl, sendChannel })),
+          request,
+        );
       }
       if (sub === "accepted" && method === "GET") {
         const found = await getApprovalRecordForOwner(user.id, estId, recordId || null);
@@ -1006,18 +1076,9 @@ export async function handleRequest(request) {
       if (sub === "save" && method === "POST") {
         const body = await readBody(request);
         try {
-          const est = await updateEstimate(user.id, estId, {
-            customer_name: body.customer_name,
-            customer_contact: body.customer_contact,
-            job_title: body.job_title,
-            not_included: body.not_included,
-            valid_until: body.valid_until,
-            tax_percent: body.tax_percent,
-            deposit: body.deposit,
-            items: extractFormItems(body),
-          });
+          const est = await updateEstimate(user.id, estId, estimatePayloadFromBody(body));
           if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
-          return applyHeaders(redirect(`/estimates/${est.id}`), request);
+          return finishEstimateSave(request, { user, est, body, billingReady });
         } catch (err) {
           const est = await getEstimateForOwner(user.id, estId);
           const savedItems = await listSavedItems(user.id);
@@ -1029,7 +1090,8 @@ export async function handleRequest(request) {
       }
       if (sub === "send" && method === "POST") {
         try {
-          const est = await markEstimateSent(user.id, estId);
+          const body = await readBody(request);
+          const est = await markEstimateSent(user.id, estId, body.channel ?? body.send_via ?? "");
           if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
           return applyHeaders(redirect(`/estimates/${est.id}`), request);
         } catch (err) {

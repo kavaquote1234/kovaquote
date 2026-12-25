@@ -2442,4 +2442,210 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     );
     assert.equal(pacificDecember, "2026-12-01T08:00:00.000Z");
   });
+
+  test("estimate form has phone, email, job site, send choice, Save & Send, and Save Draft", async () => {
+    const cookie = await signupAndLogin("send-form@example.com", "Send Form Co");
+    const page = await req("/estimates/new", { cookie });
+    assert.equal(page.status, 200);
+    assert.match(page.text, /name="customer_contact"/);
+    assert.match(page.text, /Phone number/);
+    assert.match(page.text, /name="customer_email"/);
+    assert.match(page.text, /name="job_site"/);
+    assert.match(page.text, /name="send_via" value="sms"/);
+    assert.match(page.text, /name="send_via" value="email"/);
+    assert.match(page.text, /name="send_via" value="both"/);
+    assert.match(page.text, /name="intent" value="send"[^>]*>Save &amp; Send/);
+    assert.match(page.text, /name="intent" value="draft"[^>]*>Save Draft/);
+    assert.doesNotMatch(page.text, /Preview &amp; send/);
+  });
+
+  test("job site, phone, and email persist on estimate, public page, and converted invoice", async () => {
+    const cookie = await signupAndLogin("send-fields@example.com", "Fields Co");
+    const created = await req("/estimates/save", {
+      method: "POST",
+      cookie,
+      form: {
+        customer_name: "Pat <Lee>",
+        customer_contact: "(512) 555-0142",
+        customer_email: "pat@example.com",
+        job_site: "124 Oak St, Austin TX <b>gate</b>",
+        job_title: "Fence repair",
+        intent: "draft",
+        send_via: "both",
+        item_description: "Replace posts",
+        item_qty: "2",
+        item_unit: "each",
+        item_price: "150",
+      },
+    });
+    assert.equal(created.status, 303);
+    const location = created.headers.get("location");
+    assert.match(location, /^\/estimates\/\d+$/);
+    const id = location.split("/").pop();
+
+    const detail = await req(`/estimates/${id}`, { cookie });
+    assert.equal(detail.status, 200);
+    assert.match(detail.text, /Send Estimate/);
+    assert.match(detail.text, /Job site/);
+    assert.match(detail.text, /124 Oak St, Austin TX &lt;b&gt;gate&lt;\/b&gt;/);
+    assert.doesNotMatch(detail.text, /<b>gate<\/b>/);
+    assert.match(detail.text, /Pat &lt;Lee&gt;/);
+    assert.match(detail.text, /\(512\) 555-0142/);
+    assert.match(detail.text, /pat@example\.com/);
+    assert.match(detail.text, /id="send-action-btn"/);
+    assert.match(detail.text, /href="sms:/);
+    assert.match(detail.text, /href="mailto:/);
+    assert.match(detail.text, /Copy Link/);
+    const draftApi = await req(`/api/estimates/${id}`, { cookie });
+    assert.equal(draftApi.json().estimate.status, "draft");
+    assert.equal(draftApi.json().estimate.job_site, "124 Oak St, Austin TX <b>gate</b>");
+    assert.equal(draftApi.json().estimate.customer_email, "pat@example.com");
+
+    const edited = await req(`/api/estimates/${id}`, {
+      method: "PATCH",
+      cookie,
+      json: { customer_phone: "5125550199", customer_email: "pat.lee@example.com", job_site: "9 Pine Rd, Austin TX" },
+    });
+    assert.equal(edited.status, 200);
+    assert.equal(edited.json().estimate.customer_contact, "5125550199");
+    assert.equal(edited.json().estimate.customer_email, "pat.lee@example.com");
+    assert.equal(edited.json().estimate.job_site, "9 Pine Rd, Austin TX");
+    assert.equal(edited.json().estimate.customer_name, "Pat <Lee>");
+
+    const editPage = await req(`/estimates/${id}/edit`, { cookie });
+    assert.match(editPage.text, /value="pat\.lee@example\.com"/);
+    assert.match(editPage.text, /value="9 Pine Rd, Austin TX"/);
+    assert.match(editPage.text, /value="5125550199"/);
+
+    const token = edited.json().estimate.share_token;
+    const closed = await req(`/e/${token}`);
+    assert.equal(closed.status, 404);
+
+    for (const channel of ["email", "sms", "both"]) {
+      const sent = await req(`/api/estimates/${id}/send`, { method: "POST", cookie, json: { channel } });
+      assert.equal(sent.status, 200);
+      assert.equal(sent.json().estimate.status, "sent");
+      assert.equal(sent.json().estimate.sent_via, channel);
+      assert.ok(sent.json().estimate.sent_at);
+    }
+
+    const pub = await req(`/e/${token}`);
+    assert.equal(pub.status, 200);
+    assert.match(pub.text, /Job site/);
+    assert.match(pub.text, /9 Pine Rd, Austin TX/);
+    assert.doesNotMatch(pub.text, /pat\.lee@example\.com/);
+    assert.doesNotMatch(pub.text, /5125550199/);
+
+    const approve = await req(`/e/${token}/approve`, { method: "POST", form: { approver_name: "Pat Lee" } });
+    assert.equal(approve.status, 200);
+    const converted = await req(`/api/estimates/${id}/convert`, { method: "POST", cookie, json: {} });
+    assert.equal(converted.status, 201);
+    const invoice = converted.json().invoice;
+    assert.equal(invoice.job_site, "9 Pine Rd, Austin TX");
+    assert.equal(invoice.customer_email, "pat.lee@example.com");
+    const invPage = await req(`/invoices/${invoice.id}`, { cookie });
+    assert.match(invPage.text, /9 Pine Rd, Austin TX/);
+    const pubInv = await req(`/i/${invoice.share_token}`);
+    assert.equal(pubInv.status, 200);
+    assert.match(pubInv.text, /Job site/);
+    assert.match(pubInv.text, /9 Pine Rd, Austin TX/);
+  });
+
+  test("Save & Send opens the send step, marks sent, and missing recipients stay on the form", async () => {
+    const cookie = await signupAndLogin("save-send@example.com", "Save Send Co");
+    const base = {
+      customer_name: "Jordan Kim",
+      job_title: "Gutter cleaning",
+      item_description: "Clean gutters",
+      item_qty: "1",
+      item_unit: "",
+      item_price: "220",
+    };
+    const missingEmail = await req("/estimates/save", {
+      method: "POST",
+      cookie,
+      form: { ...base, customer_contact: "5125550100", intent: "send", send_via: "email" },
+    });
+    assert.equal(missingEmail.status, 400);
+    assert.match(missingEmail.text, /Add the customer&#39;s email|Add the customer's email/);
+    assert.match(missingEmail.text, /value="Jordan Kim"/);
+    assert.match(missingEmail.text, /action="\/estimates\/\d+\/save"/);
+
+    const missingPhone = await req("/estimates/save", {
+      method: "POST",
+      cookie,
+      form: { ...base, customer_email: "jordan@example.com", intent: "send", send_via: "both" },
+    });
+    assert.equal(missingPhone.status, 400);
+    assert.match(missingPhone.text, /phone number/);
+
+    const draftNoContact = await req("/estimates/save", {
+      method: "POST",
+      cookie,
+      form: { ...base, customer_name: "Draft Only", intent: "draft", send_via: "both" },
+    });
+    assert.equal(draftNoContact.status, 303);
+    assert.match(draftNoContact.headers.get("location"), /^\/estimates\/\d+$/);
+
+    const sendBoth = await req("/estimates/save", {
+      method: "POST",
+      cookie,
+      form: {
+        ...base,
+        customer_name: "Both Channels",
+        customer_contact: "5125550100",
+        customer_email: "both@example.com",
+        job_site: "77 Elm St",
+        intent: "send",
+        send_via: "both",
+      },
+    });
+    assert.equal(sendBoth.status, 303);
+    const bothLocation = sendBoth.headers.get("location");
+    assert.match(bothLocation, /^\/estimates\/\d+\?send=both$/);
+    const bothPage = await req(bothLocation, { cookie });
+    assert.equal(bothPage.status, 200);
+    assert.match(bothPage.text, /Estimate saved! Tap below to send:/);
+    assert.match(bothPage.text, /1\. Open Text/);
+    assert.match(bothPage.text, /2\. Open Email now/);
+    assert.match(bothPage.text, /data-banner-sms[^>]*href="sms:/);
+    assert.match(bothPage.text, /data-banner-mail[^>]*href="mailto:both@example\.com\?/);
+    assert.match(bothPage.text, /Job(?:%20|\+)site(?:%3A|:)(?:%20|\+)77(?:%20|\+)Elm(?:%20|\+)St/);
+    assert.match(bothPage.text, /Estimate(?:%20|\+)(?:%23|#)\d+/);
+    const bothId = bothLocation.match(/\/estimates\/(\d+)/)[1];
+    const bothApi = await req(`/api/estimates/${bothId}`, { cookie });
+    assert.equal(bothApi.json().estimate.status, "sent");
+    assert.equal(bothApi.json().estimate.sent_via, "both");
+    const publicBoth = await req(`/e/${bothApi.json().estimate.share_token}`);
+    assert.equal(publicBoth.status, 200);
+
+    const sendEmail = await req(`/estimates/${bothId}/save`, {
+      method: "POST",
+      cookie,
+      form: {
+        ...base,
+        customer_name: "Both Channels",
+        customer_contact: "5125550100",
+        customer_email: "both@example.com",
+        intent: "send",
+        send_via: "email",
+      },
+    });
+    assert.equal(sendEmail.status, 303);
+    assert.equal(sendEmail.headers.get("location"), `/estimates/${bothId}?send=email`);
+    const emailPage = await req(sendEmail.headers.get("location"), { cookie });
+    assert.match(emailPage.text, /Open Email/);
+    assert.doesNotMatch(emailPage.text, /1\. Open Text/);
+
+    const xss = await req(`/api/estimates/${bothId}`, {
+      method: "PATCH",
+      cookie,
+      json: { customer_email: '"><script>alert(1)</script>@example.com', job_site: '"><img src=x onerror=alert(1)>' },
+    });
+    assert.equal(xss.status, 200);
+    const xssPage = await req(`/estimates/${bothId}?send=email`, { cookie });
+    assert.doesNotMatch(xssPage.text, /<script>alert\(1\)<\/script>/);
+    assert.doesNotMatch(xssPage.text, /<img src=x/);
+    assert.doesNotMatch(xssPage.text, /mailto:"><script/);
+  });
 });
