@@ -1286,6 +1286,7 @@ textarea {
 
 .customer-quote-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-16);
   margin-top: var(--s-24);
@@ -1311,6 +1312,8 @@ textarea {
   align-items: flex-start;
   gap: var(--s-4);
   font-size: var(--t-13);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .trades-head {
@@ -2514,5 +2517,127 @@ textarea {
   gap: var(--s-8);
   font-size: var(--t-16);
   line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+/* === Contact, Templates & Company Pages (Gate 4.7) === */
+.qt-table {
+  margin-top: var(--s-24);
+}
+
+.qt-notes {
+  margin-top: var(--s-32);
+}
+
+.contact-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--s-48);
+  align-items: start;
+}
+
+@media (min-width: 1024px) {
+  .contact-grid {
+    grid-template-columns: 7fr 5fr;
+    gap: var(--s-64);
+  }
+}
+
+.contact-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-24);
+}
+
+.field-two {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--s-24);
+}
+
+@media (min-width: 640px) {
+  .field-two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.field-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+
+.field-label {
+  font-family: var(--font-mono);
+  font-size: var(--t-11);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.field-input {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--s-12) var(--s-16);
+  font-family: var(--font-body);
+  font-size: var(--t-16);
+  line-height: 1.4;
+  color: var(--ink);
+  background-color: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-input);
+}
+
+.field-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+.field-textarea {
+  resize: vertical;
+  min-height: 112px;
+}
+
+.hp-field {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.form-error {
+  padding: var(--s-12) var(--s-16);
+  border: 1px solid var(--error);
+  border-radius: var(--r-card);
+  background-color: var(--paper);
+  color: var(--error);
+  font-size: var(--t-13);
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-16);
+}
+
+.contact-aside {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+  padding: var(--s-32);
+}
+
+.contact-aside-title {
+  margin: 0;
+}
+
+.contact-aside-body {
+  margin: 0;
+  font-size: var(--t-16);
+  line-height: 1.55;
   color: var(--ink-muted);
 }

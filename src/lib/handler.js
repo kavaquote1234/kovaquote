@@ -42,6 +42,7 @@ import {
   createPasswordReset,
   createSavedItem,
   createSession,
+  createDemoRequest,
   createUser,
   deleteSavedItem,
   deleteSession,
@@ -77,6 +78,7 @@ import { renderMarketingPricingPage } from "../views/marketing/pricing.js";
 import { renderFeaturesHubPage, renderFeaturePage } from "../views/marketing/features.js";
 import { renderIndustriesHubPage, renderIndustryPage } from "../views/marketing/industries.js";
 import { renderCustomersHubPage, renderCaseStudyPage, renderSwitchPage, renderComparePage } from "../views/marketing/compare.js";
+import { renderAboutPage, renderQuoteTemplatesHubPage, renderQuoteTemplatePage, renderContactPage, renderSecurityPage } from "../views/marketing/company.js";
 import {
   renderAuthPage,
   renderEstimateBuilderPage,
@@ -430,6 +432,55 @@ export async function handleRequest(request) {
     const cmpMatch = pathname.match(/^\/compare\/(jobber|joist)$/);
     if (method === "GET" && cmpMatch) {
       return applyHeaders(html(renderComparePage(cmpMatch[1])), request);
+    }
+    if (method === "GET" && pathname === "/about") {
+      return applyHeaders(html(renderAboutPage()), request);
+    }
+    if (method === "GET" && pathname === "/quote-templates") {
+      return applyHeaders(html(renderQuoteTemplatesHubPage()), request);
+    }
+    const qtMatch = pathname.match(/^\/quote-templates\/(plumbing|electrical|hvac|landscaping)$/);
+    if (method === "GET" && qtMatch) {
+      return applyHeaders(html(renderQuoteTemplatePage(qtMatch[1])), request);
+    }
+    if (method === "GET" && pathname === "/contact") {
+      return applyHeaders(html(renderContactPage()), request);
+    }
+    if (method === "GET" && pathname === "/demo") {
+      return applyHeaders(new Response(null, { status: 301, headers: { location: "/contact", "cache-control": "public, max-age=3600" } }), request);
+    }
+    if (method === "POST" && pathname === "/api/demo-requests") {
+      const ip = clientIp(request) || "anon";
+      const rl = checkRateLimit(`demo:${ip}`, { max: 5, windowMs: 15 * 60_000 });
+      if (!rl.allowed) {
+        const msg = "Too many demo requests from this network. Wait a few minutes and try again.";
+        const rlHeaders = { "retry-after": String(rl.retryAfterSeconds) };
+        if (wantsJson(request)) return applyHeaders(json({ error: msg }, 429, rlHeaders), request);
+        return applyHeaders(html(renderContactPage({ error: msg }), 429, rlHeaders), request);
+      }
+      const body = await readBody(request);
+      if (String(body.company_website || "").trim()) {
+        if (wantsJson(request)) return applyHeaders(json({ ok: true }, 201), request);
+        return applyHeaders(redirect("/thanks/demo"), request);
+      }
+      try {
+        const saved = await createDemoRequest({
+          name: body.name,
+          email: body.email,
+          trade: body.trade,
+          crewSize: body.crew_size,
+          message: body.message,
+          ipAddress: ip,
+        });
+        if (wantsJson(request)) return applyHeaders(json({ ok: true, id: saved.id }, 201), request);
+        return applyHeaders(redirect("/thanks/demo"), request);
+      } catch (err) {
+        if (wantsJson(request)) return applyHeaders(json({ error: err.message }, err.statusCode || 400), request);
+        return applyHeaders(html(renderContactPage({ error: err.message, values: body }), err.statusCode || 400), request);
+      }
+    }
+    if (method === "GET" && pathname === "/security") {
+      return applyHeaders(html(renderSecurityPage()), request);
     }
     if (method === "GET" && pathname === "/how-it-works") {
       return applyHeaders(html(renderHowItWorksPage()), request);

@@ -1273,3 +1273,29 @@ export async function markInvoiceReminded(ownerId, invoiceId) {
   );
   return getInvoiceForOwner(ownerId, invoiceId);
 }
+
+export async function createDemoRequest({ name, email, trade = "", crewSize = "", message = "", ipAddress = "" }) {
+  const cleanName = String(name || "").trim().slice(0, 120);
+  const cleanEmail = String(email || "").trim().toLowerCase().slice(0, 200);
+  const cleanTrade = String(trade || "").trim().slice(0, 80);
+  const cleanCrew = String(crewSize || "").trim().slice(0, 40);
+  const cleanMessage = String(message || "").trim().slice(0, 2000);
+  const cleanIp = String(ipAddress || "").trim().slice(0, 80);
+  if (!cleanName) {
+    const err = new Error("Enter your name.");
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    const err = new Error("Enter a valid email address.");
+    err.statusCode = 400;
+    throw err;
+  }
+  const rows = await sql(
+    `INSERT INTO demo_requests (name, email, trade, crew_size, message, ip_address)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, name, email, trade, crew_size, message, created_at`,
+    [cleanName, cleanEmail, cleanTrade, cleanCrew, cleanMessage, cleanIp],
+  );
+  return rows[0];
+}
