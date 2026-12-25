@@ -1,4 +1,10 @@
-import { CLIENT_IP_HEADER, MAX_BODY_BYTES, SESSION_COOKIE_NAME, SESSION_TTL_DAYS } from "./config.js";
+import {
+  CLIENT_IP_HEADER,
+  MAX_BODY_BYTES,
+  SESSION_COOKIE_NAME,
+  SESSION_TTL_DAYS,
+  isHostedProduction,
+} from "./config.js";
 import { parseCookies } from "./security.js";
 
 export function json(data, status = 200, extraHeaders = {}) {
@@ -45,6 +51,9 @@ export function securityHeaders(request) {
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
     "referrer-policy": "no-referrer",
+    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "cross-origin-opener-policy": "same-origin",
+    "x-dns-prefetch-control": "off",
     "content-security-policy":
       "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'",
   };
@@ -71,7 +80,7 @@ export function sessionCookie(token, request, maxAgeSeconds = SESSION_TTL_DAYS *
     "SameSite=Lax",
     `Max-Age=${maxAgeSeconds}`,
   ];
-  if (isHttpsRequest(request) || process.env.CURSOR_APP_ID) parts.push("Secure");
+  if (isHttpsRequest(request) || isHostedProduction()) parts.push("Secure");
   return parts.join("; ");
 }
 
@@ -91,8 +100,14 @@ export function normalizeClientIp(value) {
 export function clientIp(request) {
   const pinned = normalizeClientIp(request.headers.get(CLIENT_IP_HEADER));
   if (pinned) return pinned;
-  const trustProxy = process.env.TRUST_PROXY === "1" || Boolean(process.env.CURSOR_APP_ID);
+  const trustProxy = process.env.TRUST_PROXY === "1" || isHostedProduction();
   if (!trustProxy) return "";
+  // Behind Render / Cloudflare edge, prefer true-client-ip / cf-connecting-ip when present,
+  // falling back to the client entry of x-forwarded-for.
+  const edgeIp =
+    normalizeClientIp(request.headers.get("true-client-ip")) ||
+    normalizeClientIp(request.headers.get("cf-connecting-ip"));
+  if (edgeIp) return edgeIp;
   const forwarded = request.headers.get("x-forwarded-for");
   if (!forwarded) return "";
   return normalizeClientIp(forwarded.split(",")[0]);
@@ -120,6 +135,26 @@ export function wantsJson(request) {
   return accept.includes("application/json") || contentType.includes("application/json");
 }
 
+function allowedRequestHosts(request) {
+  const allowedHosts = new Set();
+  try {
+    allowedHosts.add(new URL(request.url).host);
+  } catch {
+    // Ignore an unreadable request URL and fall through to Host.
+  }
+  const hostHeader = request.headers.get("host");
+  if (hostHeader) allowedHosts.add(hostHeader);
+  const configured = (process.env.PUBLIC_BASE_URL || "").trim();
+  if (configured) {
+    try {
+      allowedHosts.add(new URL(configured).host);
+    } catch {
+      // Ignore an unreadable PUBLIC_BASE_URL.
+    }
+  }
+  return allowedHosts;
+}
+
 export function assertSafeWrite(request) {
   if (request.method === "GET" || request.method === "HEAD") return;
   const site = request.headers.get("sec-fetch-site");
@@ -142,23 +177,25 @@ export function assertSafeWrite(request) {
     } catch {
       originHost = "";
     }
-    const allowedHosts = new Set();
-    try {
-      allowedHosts.add(new URL(request.url).host);
-    } catch {
-      // Ignore an unreadable request URL and fall through to Host.
-    }
-    const hostHeader = request.headers.get("host");
-    if (hostHeader) allowedHosts.add(hostHeader);
-    const configured = (process.env.PUBLIC_BASE_URL || "").trim();
-    if (configured) {
-      try {
-        allowedHosts.add(new URL(configured).host);
-      } catch {
-        // Ignore an unreadable PUBLIC_BASE_URL.
-      }
-    }
+    const allowedHosts = allowedRequestHosts(request);
     if (!originHost || !allowedHosts.has(originHost)) {
+      const err = new Error("This request was blocked.");
+      err.statusCode = 403;
+      throw err;
+    }
+    return;
+  }
+  // Fallback for older clients without Sec-Fetch-Site or Origin: validate Referer if present.
+  const referer = request.headers.get("referer");
+  if (referer) {
+    let refHost = "";
+    try {
+      refHost = new URL(referer).host;
+    } catch {
+      refHost = "";
+    }
+    const allowedHosts = allowedRequestHosts(request);
+    if (!refHost || !allowedHosts.has(refHost)) {
       const err = new Error("This request was blocked.");
       err.statusCode = 403;
       throw err;
@@ -167,13 +204,42 @@ export function assertSafeWrite(request) {
 }
 
 export async function readRawBody(request) {
-  const buf = Buffer.from(await request.arrayBuffer());
-  if (buf.length > MAX_BODY_BYTES) {
+  const declaredLen = Number(request.headers.get("content-length") || "0");
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_BODY_BYTES) {
     const err = new Error("Request body too large.");
     err.statusCode = 413;
     throw err;
   }
-  return buf;
+  if (!request.body || typeof request.body.getReader !== "function") {
+    const buf = Buffer.from(await request.arrayBuffer());
+    if (buf.length > MAX_BODY_BYTES) {
+      const err = new Error("Request body too large.");
+      err.statusCode = 413;
+      throw err;
+    }
+    return buf;
+  }
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value);
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => {});
+        const err = new Error("Request body too large.");
+        err.statusCode = 413;
+        throw err;
+      }
+      chunks.push(chunk);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
 }
 
 export async function readBody(request) {

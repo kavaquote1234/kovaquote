@@ -11,10 +11,12 @@ import {
   webhookConfigured,
 } from "./billing.js";
 import { formatCentsPlain } from "./money.js";
-import { csvCell } from "./security.js";
+import { csvCell, safeEqualStrings } from "./security.js";
+import { checkRateLimit } from "./ratelimit.js";
 import {
   applyHeaders,
   assertSafeWrite,
+  clientIp,
   clientKey,
   emailDelayKey,
   extractFormItems,
@@ -45,6 +47,7 @@ import {
   deleteSession,
   getApprovalRecordForOwner,
   getEstimateForOwner,
+  getLoginLock,
   getInvoiceForOwner,
   getPlanUsage,
   getPublicApprovalRecord,
@@ -298,6 +301,18 @@ export async function handleRequest(request) {
           request,
         );
       }
+      if (method === "POST" && (action === "approve" || action === "request-changes" || action === "decline")) {
+        const ip = clientIp(request) || "anon";
+        const rl = checkRateLimit(`pub:${ip}:${token}`, { max: 20, windowMs: 10 * 60_000 });
+        if (!rl.allowed) {
+          const msg = "Too many requests. Please wait a few minutes and try again.";
+          const rlHeaders = { "retry-after": String(rl.retryAfterSeconds) };
+          if (wantsJson(request)) return applyHeaders(json({ error: msg }, 429, rlHeaders), request);
+          const doc = await getPublicEstimateByToken(token);
+          if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+          return applyHeaders(html(renderPublicEstimatePage({ doc, error: msg }), 429, { "x-robots-tag": "noindex, nofollow", ...rlHeaders }), request);
+        }
+      }
       if (method === "POST" && action === "approve") {
         const body = await readBody(request);
         try {
@@ -388,6 +403,14 @@ export async function handleRequest(request) {
         return applyHeaders(html(renderAuthPage({ mode: "signup", values: signupSourceFrom(request, url) })), request);
       }
       if (method === "POST") {
+        const ip = clientIp(request) || "anon";
+        const rl = checkRateLimit(`signup:${ip}`, { max: 10, windowMs: 15 * 60_000 });
+        if (!rl.allowed) {
+          const msg = "Too many signup attempts from this network. Wait a few minutes and try again.";
+          const rlHeaders = { "retry-after": String(rl.retryAfterSeconds) };
+          if (wantsJson(request)) return applyHeaders(json({ error: msg }, 429, rlHeaders), request);
+          return applyHeaders(html(renderAuthPage({ mode: "signup", error: msg }), 429, rlHeaders), request);
+        }
         const body = await readBody(request);
         try {
           const created = await createUser({
@@ -425,10 +448,27 @@ export async function handleRequest(request) {
         return applyHeaders(html(renderAuthPage({ mode: "login", notice })), request);
       }
       if (method === "POST") {
+        const ip = clientIp(request);
+        if (ip) {
+          const rl = checkRateLimit(`login-ip:${ip}`, { max: 40, windowMs: 15 * 60_000 });
+          if (!rl.allowed) {
+            const msg = "Too many tries from this network. Wait 15 minutes and try again.";
+            const rlHeaders = { "retry-after": String(rl.retryAfterSeconds) };
+            if (wantsJson(request)) return applyHeaders(json({ error: msg }, 429, rlHeaders), request);
+            return applyHeaders(html(renderAuthPage({ mode: "login", error: msg }), 429, rlHeaders), request);
+          }
+        }
         const body = await readBody(request);
         const email = typeof body.email === "string" ? body.email : "";
         const ipKey = clientKey(request, email);
         const delayKey = emailDelayKey(email);
+        const existingLock = ipKey ? await getLoginLock(ipKey) : { locked: false, failCount: 0 };
+        if (existingLock.locked) {
+          await sleep(loginDelayMs(existingLock.failCount, true));
+          const message = "Too many tries from this network. Wait 15 minutes and try again.";
+          if (wantsJson(request)) return applyHeaders(json({ error: message }, 429), request);
+          return applyHeaders(html(renderAuthPage({ mode: "login", error: message, values: { email } }), 429), request);
+        }
         const authed = await authenticateUser(body.email, body.password);
         if (!authed) {
           const emailFail = delayKey ? await recordLoginFailure(delayKey, { lock: false }) : { failCount: 0, locked: false };
@@ -455,9 +495,23 @@ export async function handleRequest(request) {
     if (pathname === "/forgot") {
       if (method === "GET") return applyHeaders(html(renderAuthPage({ mode: "forgot" })), request);
       if (method === "POST") {
+        const ip = clientIp(request);
+        if (ip) {
+          const rl = checkRateLimit(`forgot-ip:${ip}`, { max: 20, windowMs: 15 * 60_000 });
+          if (!rl.allowed) {
+            const msg = "Too many tries from this network. Wait 15 minutes and try again.";
+            return applyHeaders(html(renderAuthPage({ mode: "forgot", error: msg }), 429, { "retry-after": String(rl.retryAfterSeconds) }), request);
+          }
+        }
         const body = await readBody(request);
         const ipKey = clientKey(request, body.email);
         const delayKey = emailDelayKey(body.email);
+        const existingLock = ipKey ? await getLoginLock(`recover:${ipKey}`) : { locked: false, failCount: 0 };
+        if (existingLock.locked) {
+          await sleep(loginDelayMs(existingLock.failCount, true));
+          const message = "Too many tries from this network. Wait 15 minutes and try again.";
+          return applyHeaders(html(renderAuthPage({ mode: "forgot", error: message, values: { email: body.email } }), 429), request);
+        }
         try {
           const recovered = await consumeRecoveryCode(body.email, body.recovery_code, body.password);
           if (delayKey) await clearLoginFailures(delayKey);
@@ -489,6 +543,14 @@ export async function handleRequest(request) {
         return applyHeaders(html(renderAuthPage({ mode: "reset", values: { token: url.searchParams.get("token") || "" } })), request);
       }
       if (method === "POST") {
+        const ip = clientIp(request) || "anon";
+        const rl = checkRateLimit(`reset:${ip}`, { max: 15, windowMs: 15 * 60_000 });
+        if (!rl.allowed) {
+          return applyHeaders(
+            html(renderAuthPage({ mode: "reset", error: "Too many tries from this network. Wait 15 minutes and try again." }), 429, { "retry-after": String(rl.retryAfterSeconds) }),
+            request,
+          );
+        }
         const body = await readBody(request);
         try {
           await consumePasswordReset(body.token, body.password);
@@ -509,9 +571,12 @@ export async function handleRequest(request) {
     }
 
     if (pathname === "/api/admin/signup-sources.csv" && method === "GET") {
+      const ip = clientIp(request) || "anon";
+      const rl = checkRateLimit(`admin:${ip}`, { max: 20, windowMs: 15 * 60_000 });
+      if (!rl.allowed) return applyHeaders(json({ error: "Too many requests." }, 429, { "retry-after": String(rl.retryAfterSeconds) }), request);
       const expected = (process.env.KOVAQUOTE_ADMIN_EXPORT_TOKEN || "").trim();
       const provided = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
-      if (!expected || provided !== expected) return applyHeaders(json({ error: "Not found." }, 404), request);
+      if (!expected || !provided || !safeEqualStrings(provided, expected)) return applyHeaders(json({ error: "Not found." }, 404), request);
       const rows = await signupSourceCounts();
       const header = ["utm_source", "utm_medium", "utm_campaign", "referrer_host", "signups", "free", "monthly", "yearly"];
       const lines = [header.join(",")];

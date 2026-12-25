@@ -66,9 +66,12 @@ function pricingCards({ ctaHref, user = null, billingReady = false }) {
   </div>`;
 }
 
-function productShot({ src, alt, caption }) {
+function productShot({ src, alt, caption, eager = false }) {
+  const loading = eager ? 'loading="eager" fetchpriority="high"' : 'loading="eager"';
   return `<figure class="product-shot">
-    <img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" width="390" height="844" loading="lazy">
+    <div class="phone-frame">
+      <img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" width="390" height="844" decoding="async" ${loading}>
+    </div>
     ${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}
   </figure>`;
 }
@@ -121,8 +124,8 @@ export function renderLandingPage({ user, billingReady = false }) {
           src: "/screens/estimate.png",
           alt: "KovaQuote estimate screen on a phone",
           caption: "A real estimate screen, ready to send.",
+          eager: true,
         })}
-        ${landingEstimateMock()}
       </div>
     </div>
   </section>
@@ -144,9 +147,9 @@ export function renderLandingPage({ user, billingReady = false }) {
       <h2>The screens you actually use.</h2>
       <p class="mkt-section-sub">Write the estimate, send the customer link, approve with no account, then invoice and mark paid.</p>
       <div class="shot-grid">
-        ${productShot({ src: "/screens/estimate.png", alt: "Owner estimate preview in KovaQuote" })}
-        ${productShot({ src: "/screens/approval.png", alt: "Customer estimate approval page in KovaQuote" })}
-        ${productShot({ src: "/screens/invoice.png", alt: "Customer invoice page in KovaQuote" })}
+        ${productShot({ src: "/screens/estimate.png", alt: "Owner estimate preview in KovaQuote", caption: "1. Write & send the estimate" })}
+        ${productShot({ src: "/screens/approval.png", alt: "Customer estimate approval page in KovaQuote", caption: "2. Customer approves — no account" })}
+        ${productShot({ src: "/screens/invoice.png", alt: "Customer invoice page in KovaQuote", caption: "3. Invoice & get paid directly" })}
       </div>
     </div>
   </section>

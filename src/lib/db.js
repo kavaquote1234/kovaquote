@@ -8,7 +8,7 @@ const cache = globalThis;
 
 export async function sql(text, params = []) {
   if (databaseUrl() !== "") {
-    cache.kovaPool ??= new pg.Pool({ connectionString: databaseUrl(), max: 5 });
+    cache.kovaPool ??= new pg.Pool({ connectionString: databaseUrl(), max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000 });
     return (await cache.kovaPool.query(text, params)).rows;
   }
   const building =

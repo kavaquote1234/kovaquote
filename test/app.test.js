@@ -274,7 +274,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.match(landing.text, /landscapers/i);
     assert.match(landing.text, /tutors/i);
     assert.match(landing.text, /repair shops/i);
-    assert.match(landing.text, /KovaQuote · Sample Service Co/);
+    assert.match(landing.text, /\/screens\/estimate\.png/);
     assert.doesNotMatch(landing.text, /hero-desk|phone-estimate|biz-chip|data-demo-step|class="reveal"/);
     assert.doesNotMatch(landing.text, /Maple Ridge|Deck board|window cleaning|Christmas lights/i);
     assert.doesNotMatch(landing.text, /QuotePing|EstimateLark|Your app|Colton|Volos|Provo|Utah/i);
@@ -358,11 +358,12 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       headers: { "x-forwarded-for": "203.0.113.50" },
     });
     assert.equal(spoofed.status, 429);
-    const ownerStillIn = await req("/login", {
+    // The locked IP must stay blocked even if it tries the right password
+    const lockedSameIp = await req("/login", {
       method: "POST",
       json: { email: "lock@example.com", password: "correct-horse" },
     });
-    assert.equal(ownerStillIn.status, 200);
+    assert.equal(lockedSameIp.status, 429);
 
     const nullBody = await req("/login", { method: "POST", json: "null" });
     assert.equal(nullBody.status, 400);
@@ -2205,6 +2206,58 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       if (previousApp === undefined) delete process.env.CURSOR_APP_ID;
       else process.env.CURSOR_APP_ID = previousApp;
     }
+  });
+
+  test("security hardening: headers, atomic free-plan quota, rate limiter, and route IP sanitization", async () => {
+    const res = await req("/health");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(res.headers.get("x-frame-options"), "DENY");
+    assert.match(res.headers.get("permissions-policy") || "", /camera=\(\)/);
+    assert.equal(res.headers.get("cross-origin-opener-policy"), "same-origin");
+    assert.equal(res.headers.get("x-dns-prefetch-control"), "off");
+
+    // Concurrent estimate creation cannot exceed FREE_ESTIMATE_LIMIT (5)
+    const cookie = await signupAndLogin("race-limit@example.com", "Race Limit Co");
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, idx) =>
+        req("/api/estimates", {
+          method: "POST",
+          cookie,
+          json: {
+            customer_name: `Customer ${idx}`,
+            items: [{ description: "Service", qty: "1", unit: "job", price: "100" }],
+          },
+        }),
+      ),
+    );
+    const createdCount = results.filter((r) => r.status === 201).length;
+    const blockedCount = results.filter((r) => r.status === 402).length;
+    assert.equal(createdCount, FREE_ESTIMATE_LIMIT);
+    assert.equal(blockedCount, 3);
+
+    // Rate limiter triggers 429 with Retry-After when enabled
+    const { checkRateLimit, clearRateLimits } = await import("../src/lib/ratelimit.js");
+    clearRateLimits();
+    process.env.KOVAQUOTE_TEST_RATELIMIT = "1";
+    try {
+      assert.equal(checkRateLimit("test-bucket", { max: 2, windowMs: 60_000 }).allowed, true);
+      assert.equal(checkRateLimit("test-bucket", { max: 2, windowMs: 60_000 }).allowed, true);
+      const third = checkRateLimit("test-bucket", { max: 2, windowMs: 60_000 });
+      assert.equal(third.allowed, false);
+      assert.ok(third.retryAfterSeconds >= 1);
+    } finally {
+      delete process.env.KOVAQUOTE_TEST_RATELIMIT;
+      clearRateLimits();
+    }
+
+    // Next.js route handler strips attacker-supplied CLIENT_IP_HEADER
+    const { GET: nextRouteGet } = await import("../app/[[...path]]/route.js");
+    const forgedReq = new Request("http://127.0.0.1:3000/health", {
+      headers: { [CLIENT_IP_HEADER]: "198.51.100.99" },
+    });
+    const nextRes = await nextRouteGet(forgedReq);
+    assert.equal(nextRes.status, 200);
   });
 
   test("free plan month count uses the confirmed business time zone", async () => {

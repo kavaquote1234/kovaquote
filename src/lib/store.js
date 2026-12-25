@@ -306,22 +306,25 @@ export async function regenerateRecoveryCode(userId) {
 
 export async function consumeRecoveryCode(email, recoveryCode, newPassword) {
   const cleanEmail = cleanText(email, 254).toLowerCase();
-  const rows = await sql("SELECT id, recovery_code_hash FROM users WHERE email = $1", [cleanEmail]);
-  const row = rows[0];
-  const matched = verifyRecoveryCode(recoveryCode, row?.recovery_code_hash || "");
-  if (!row || !matched) {
-    throw new Error("Email or recovery code did not match.");
-  }
-  const cleanNew = validatePassword(newPassword);
-  const nextCode = generateRecoveryCode();
-  await sql("UPDATE users SET password_hash = $1, recovery_code_hash = $2 WHERE id = $3", [
-    hashPassword(cleanNew),
-    hashRecoveryCode(nextCode),
-    row.id,
-  ]);
-  await sql("DELETE FROM sessions WHERE user_id = $1", [row.id]);
-  await sql("UPDATE password_resets SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL", [row.id]);
-  return { user: await getUserById(row.id), recoveryCode: nextCode };
+  const result = await withTransaction(async (tx) => {
+    const rows = await tx.sql("SELECT id, recovery_code_hash FROM users WHERE email = $1 FOR UPDATE", [cleanEmail]);
+    const row = rows[0];
+    const matched = verifyRecoveryCode(recoveryCode, row?.recovery_code_hash || "");
+    if (!row || !matched) {
+      throw new Error("Email or recovery code did not match.");
+    }
+    const cleanNew = validatePassword(newPassword);
+    const nextCode = generateRecoveryCode();
+    await tx.sql("UPDATE users SET password_hash = $1, recovery_code_hash = $2 WHERE id = $3", [
+      hashPassword(cleanNew),
+      hashRecoveryCode(nextCode),
+      row.id,
+    ]);
+    await tx.sql("DELETE FROM sessions WHERE user_id = $1", [row.id]);
+    await tx.sql("UPDATE password_resets SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL", [row.id]);
+    return { userId: asInt(row.id), recoveryCode: nextCode };
+  });
+  return { user: await getUserById(result.userId), recoveryCode: result.recoveryCode };
 }
 
 export async function authenticateUser(email, password) {
@@ -361,9 +364,15 @@ export async function getLoginLock(attemptKey) {
 
 export async function recordLoginFailure(attemptKey, { lock = true } = {}) {
   if (!attemptKey) return { locked: false, failCount: 0 };
-  const current = await getLoginLock(attemptKey);
-  if (current.locked) return current;
-  const nextCount = current.failCount + 1;
+  const rows = await sql("SELECT fail_count, locked_until FROM login_attempts WHERE attempt_key = $1", [attemptKey]);
+  const row = rows[0];
+  const lockedUntilMs = row?.locked_until ? new Date(row.locked_until).getTime() : 0;
+  if (lockedUntilMs && lockedUntilMs > Date.now()) {
+    return { locked: true, failCount: asInt(row.fail_count), lockedUntil: new Date(lockedUntilMs).toISOString() };
+  }
+  // If a previous lock window has expired, reset the counter before counting this new failure.
+  const baseCount = lockedUntilMs ? 0 : asInt(row?.fail_count || 0);
+  const nextCount = baseCount + 1;
   const lockedUntil =
     lock && nextCount >= LOGIN_MAX_FAILURES
       ? new Date(Date.now() + LOGIN_LOCK_MINUTES * 60_000).toISOString()
@@ -456,19 +465,22 @@ export async function createPasswordReset(email) {
 export async function consumePasswordReset(token, newPassword) {
   if (!token || typeof token !== "string") throw new Error("That reset link is invalid or expired.");
   const tokenHash = hashSessionToken(token);
-  const rows = await sql(
-    "SELECT id, user_id, expires_at, used_at FROM password_resets WHERE token_hash = $1",
-    [tokenHash],
-  );
-  const row = rows[0];
-  if (!row || row.used_at || new Date(row.expires_at).getTime() < Date.now()) {
-    throw new Error("That reset link is invalid or expired.");
-  }
-  const cleanNew = validatePassword(newPassword);
-  await sql("UPDATE users SET password_hash = $1 WHERE id = $2", [hashPassword(cleanNew), row.user_id]);
-  await sql("UPDATE password_resets SET used_at = NOW() WHERE id = $1", [row.id]);
-  await sql("DELETE FROM sessions WHERE user_id = $1", [row.user_id]);
-  return getUserById(row.user_id);
+  const userId = await withTransaction(async (tx) => {
+    const rows = await tx.sql(
+      "SELECT id, user_id, expires_at, used_at FROM password_resets WHERE token_hash = $1 FOR UPDATE",
+      [tokenHash],
+    );
+    const row = rows[0];
+    if (!row || row.used_at || new Date(row.expires_at).getTime() < Date.now()) {
+      throw new Error("That reset link is invalid or expired.");
+    }
+    const cleanNew = validatePassword(newPassword);
+    await tx.sql("UPDATE users SET password_hash = $1 WHERE id = $2", [hashPassword(cleanNew), row.user_id]);
+    await tx.sql("UPDATE password_resets SET used_at = NOW() WHERE id = $1", [row.id]);
+    await tx.sql("DELETE FROM sessions WHERE user_id = $1", [row.user_id]);
+    return asInt(row.user_id);
+  });
+  return getUserById(userId);
 }
 
 export async function createSession(userId) {
@@ -649,7 +661,6 @@ async function assertCanCreateEstimate(user) {
 }
 
 export async function createEstimate(user, payload = {}) {
-  await assertCanCreateEstimate(user);
   const customerName = cleanText(payload.customer_name, 120);
   const customerContact = cleanText(payload.customer_contact, 120);
   const jobTitle = cleanText(payload.job_title, 160);
@@ -664,8 +675,33 @@ export async function createEstimate(user, payload = {}) {
   const depositCents = asDepositCents(payload.deposit, totals.total_cents);
 
   return withTransaction(async (tx) => {
-    const numRows = await tx.sql("SELECT next_doc_number FROM users WHERE id = $1 FOR UPDATE", [user.id]);
-    const docNumber = asInt(numRows[0]?.next_doc_number || 1001);
+    const numRows = await tx.sql(
+      "SELECT plan, timezone, timezone_confirmed, next_doc_number FROM users WHERE id = $1 FOR UPDATE",
+      [user.id],
+    );
+    const lockedUser = numRows[0] || {};
+    const livePlan = lockedUser.plan || "free";
+    if (livePlan !== "monthly" && livePlan !== "yearly") {
+      const countRows = await tx.sql(
+        "SELECT COUNT(*)::int AS n FROM estimates WHERE owner_id = $1 AND created_at >= $2",
+        [
+          user.id,
+          monthStartIso(
+            { timezone: lockedUser.timezone || "", timezone_confirmed: asBool(lockedUser.timezone_confirmed) },
+            new Date(),
+          ),
+        ],
+      );
+      if (asInt(countRows[0]?.n || 0) >= FREE_ESTIMATE_LIMIT) {
+        const err = new Error(
+          `The free plan includes ${FREE_ESTIMATE_LIMIT} estimates each month. You have used all ${FREE_ESTIMATE_LIMIT} for this month. Monthly is ${PLAN_MONTHLY_PRICE}/month and Yearly is ${PLAN_YEARLY_PRICE}/year for unlimited estimates.`,
+        );
+        err.statusCode = 402;
+        err.code = "FREE_LIMIT";
+        throw err;
+      }
+    }
+    const docNumber = asInt(lockedUser.next_doc_number || 1001);
     await tx.sql("UPDATE users SET next_doc_number = $1 WHERE id = $2", [docNumber + 1, user.id]);
     const shareToken = generateShareToken();
     const inserted = await tx.sql(

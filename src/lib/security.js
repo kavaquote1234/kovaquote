@@ -18,6 +18,18 @@ export function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(derived, expected);
 }
 
+// Precomputed once at module load so dummyPasswordCheck performs exactly one
+// scrypt derivation — matching verifyPassword timing and preventing a 2x
+// timing side-channel / CPU amplification on non-existent accounts.
+const DUMMY_PASSWORD_HASH = hashPassword("kovaquote-dummy-password");
+
+export function safeEqualStrings(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const hashA = crypto.createHash("sha256").update(a).digest();
+  const hashB = crypto.createHash("sha256").update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
 export function generateShareToken() {
   return crypto.randomBytes(24).toString("base64url");
 }
@@ -146,5 +158,5 @@ export function parseCookies(cookieHeader) {
 
 export function dummyPasswordCheck(password) {
   const sample = typeof password === "string" ? password.slice(0, MAX_PASSWORD_LENGTH) : "invalid-password";
-  verifyPassword(sample, hashPassword("kovaquote-dummy-password"));
+  verifyPassword(sample, DUMMY_PASSWORD_HASH);
 }

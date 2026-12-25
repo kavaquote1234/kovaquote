@@ -23,6 +23,10 @@ export const RECOVERY_LOCK_MINUTES = 15;
 export const MAX_BODY_BYTES = 256 * 1024;
 export const CLIENT_IP_HEADER = "x-kovaquote-client-ip";
 
+export function isHostedProduction() {
+  return Boolean(process.env.CURSOR_APP_ID) || process.env.RENDER === "true";
+}
+
 export function monthlyPriceLabel() {
   return `${PLAN_MONTHLY_PRICE}${PLAN_MONTHLY_PERIOD}`;
 }
@@ -58,7 +62,7 @@ export function publicBaseUrl() {
 export function shareBaseUrl() {
   const configured = configuredBaseUrl();
   if (configured) return configured;
-  if (process.env.CURSOR_APP_ID) return "";
+  if (isHostedProduction()) return "";
   const port = process.env.PORT || "3000";
   return `http://127.0.0.1:${port}`;
 }
@@ -70,6 +74,6 @@ export function shareUrl(baseUrl, path) {
 
 export function isDevResetVisible() {
   if (process.env.KOVAQUOTE_SHOW_RESET_LINK === "1") return true;
-  if (process.env.CURSOR_APP_ID) return false;
+  if (isHostedProduction()) return false;
   return process.env.NODE_ENV !== "production";
 }

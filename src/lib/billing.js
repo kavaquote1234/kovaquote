@@ -6,6 +6,7 @@ import {
   STRIPE_LOOKUP_MONTHLY,
   STRIPE_LOOKUP_YEARLY,
   configuredBaseUrl,
+  isHostedProduction,
 } from "./config.js";
 import { sql } from "./db.js";
 
@@ -195,7 +196,7 @@ export function checkoutBaseUrl(request) {
   // Published hosting rewrites Host and the request URL to the provider
   // address. The browser Origin is the address the app is served on, but only
   // a same-origin request can be trusted, and only for http(s).
-  if (process.env.CURSOR_APP_ID) {
+  if (isHostedProduction()) {
     if (origin && (site === "same-origin" || site === "none")) return origin;
     return "";
   }
@@ -293,8 +294,9 @@ async function markProcessed(eventId) {
 }
 
 async function findUserByStripe({ customerId, subscriptionId, userId }) {
-  if (userId) {
-    const rows = await sql("SELECT id, plan, stripe_customer_id, stripe_subscription_id FROM users WHERE id = $1", [Number(userId)]);
+  const numericUserId = Number(userId);
+  if (userId && Number.isSafeInteger(numericUserId) && numericUserId > 0) {
+    const rows = await sql("SELECT id, plan, stripe_customer_id, stripe_subscription_id FROM users WHERE id = $1", [numericUserId]);
     if (rows[0]) return rows[0];
   }
   if (subscriptionId) {
