@@ -2641,3 +2641,32 @@ textarea {
   line-height: 1.55;
   color: var(--ink-muted);
 }
+
+/* === Legal & Utility Pages (Gate 4.8) === */
+.legal-prose {
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-32);
+}
+
+.legal-sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+
+.legal-h2 {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: var(--t-18);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.legal-p {
+  margin: 0;
+  font-size: var(--t-16);
+  line-height: 1.6;
+  color: var(--ink-muted);
+}

@@ -71,14 +71,15 @@ import {
   updateEstimate,
   updateUserSettings,
 } from "./store.js";
-import { renderDesignGallery, renderDesignVersion } from "../views/designs.js";
 import { renderHomePage as renderMarketingHomePage } from "../views/marketing/home.js";
 import { renderHowItWorksPage } from "../views/marketing/howItWorks.js";
 import { renderMarketingPricingPage } from "../views/marketing/pricing.js";
 import { renderFeaturesHubPage, renderFeaturePage } from "../views/marketing/features.js";
 import { renderIndustriesHubPage, renderIndustryPage } from "../views/marketing/industries.js";
 import { renderCustomersHubPage, renderCaseStudyPage, renderSwitchPage, renderComparePage } from "../views/marketing/compare.js";
+import { sql } from "./db.js";
 import { renderAboutPage, renderQuoteTemplatesHubPage, renderQuoteTemplatePage, renderContactPage, renderSecurityPage } from "../views/marketing/company.js";
+import { renderLegalPage, renderThanksPage, renderErrorPage, renderStatusPage } from "../views/marketing/tier3.js";
 import {
   renderAuthPage,
   renderEstimateBuilderPage,
@@ -206,19 +207,24 @@ Allow: /how-it-works
 Allow: /features
 Allow: /industries
 Allow: /pricing
-Allow: /signup
-Allow: /login
-Allow: /terms
-Allow: /privacy
+Allow: /customers
+Allow: /switch
+Allow: /compare
+Allow: /about
+Allow: /quote-templates
+Allow: /contact
+Allow: /security
+Allow: /status
+Allow: /legal
 Disallow: /e/
 Disallow: /i/
+Disallow: /thanks/
 Disallow: /settings
 Disallow: /estimates
 Disallow: /invoices
 Disallow: /unpaid
 Disallow: /billing
 Disallow: /api/
-Disallow: /designs
 Disallow: /forgot
 Disallow: /reset
 Sitemap: ${canonicalBaseUrl()}/sitemap.xml
@@ -230,6 +236,7 @@ function sitemapXml() {
   const pages = [
     "/",
     "/how-it-works",
+    "/pricing",
     "/features",
     "/features/quotes",
     "/features/invoicing",
@@ -241,14 +248,28 @@ function sitemapXml() {
     "/industries/hvac",
     "/industries/landscaping",
     "/industries/cleaning",
-    "/pricing",
-    "/signup",
-    "/login",
-    "/terms",
-    "/privacy",
+    "/customers",
+    "/customers/plumbing-owner",
+    "/customers/exterior-crew",
+    "/switch",
+    "/compare/jobber",
+    "/compare/joist",
+    "/about",
+    "/quote-templates",
+    "/quote-templates/plumbing",
+    "/quote-templates/electrical",
+    "/quote-templates/hvac",
+    "/quote-templates/landscaping",
+    "/contact",
+    "/security",
+    "/status",
+    "/legal/terms",
+    "/legal/privacy",
+    "/legal/dpa",
+    "/legal/cookies",
   ];
   const urls = pages
-    .map((path) => `  <url><loc>${base}${path === "/" ? "/" : path}</loc></url>`)
+    .map((p) => `  <url><loc>${base}${p === "/" ? "/" : p}</loc></url>`)
     .join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -498,18 +519,29 @@ export async function handleRequest(request) {
       return applyHeaders(html(renderMarketingPricingPage({ user, billingReady, notice })), request);
     }
     if (method === "GET" && pathname === "/terms") {
-      return applyHeaders(html(renderTermsPage({ user })), request);
+      return applyHeaders(new Response(null, { status: 301, headers: { location: "/legal/terms", "cache-control": "public, max-age=3600" } }), request);
     }
     if (method === "GET" && pathname === "/privacy") {
-      return applyHeaders(html(renderPrivacyPage({ user })), request);
+      return applyHeaders(new Response(null, { status: 301, headers: { location: "/legal/privacy", "cache-control": "public, max-age=3600" } }), request);
     }
-    if (method === "GET" && pathname === "/designs") {
-      return applyHeaders(html(renderDesignGallery()), request);
+    const legalMatch = pathname.match(/^\/legal\/(terms|privacy|dpa|cookies)$/);
+    if (method === "GET" && legalMatch) {
+      return applyHeaders(html(renderLegalPage(legalMatch[1])), request);
     }
-    const designMatch = pathname.match(/^\/designs\/([1-9]|10)$/);
-    if (method === "GET" && designMatch) {
-      const page = renderDesignVersion(Number(designMatch[1]));
-      return applyHeaders(html(page), request);
+    const thanksMatch = pathname.match(/^\/thanks\/(demo|signup)$/);
+    if (method === "GET" && thanksMatch) {
+      return applyHeaders(html(renderThanksPage(thanksMatch[1])), request);
+    }
+    if (method === "GET" && pathname === "/status") {
+      let dbOk = false;
+      try { await sql("SELECT 1 AS ok"); dbOk = true; } catch { dbOk = false; }
+      return applyHeaders(html(renderStatusPage({ dbOk, checkedAt: new Date().toISOString() }), dbOk ? 200 : 503), request);
+    }
+    if (method === "GET" && pathname === "/404") {
+      return applyHeaders(html(renderErrorPage(404), 404), request);
+    }
+    if (method === "GET" && pathname === "/500") {
+      return applyHeaders(html(renderErrorPage(500), 500), request);
     }
 
     if (pathname === "/signup") {
@@ -713,7 +745,7 @@ export async function handleRequest(request) {
     if (!user) {
       if (pathname.startsWith("/api/")) return applyHeaders(json({ error: "Authentication required." }, 401), request);
       if (isOwnerPath(pathname)) return applyHeaders(redirect("/login"), request);
-      return applyHeaders(html(renderNotFoundPage({}), 404), request);
+      return applyHeaders(html(renderErrorPage(404), 404), request);
     }
 
     if (pathname === "/billing/checkout" && method === "POST") {
@@ -1076,7 +1108,8 @@ export async function handleRequest(request) {
       return applyHeaders(redirect("/settings"), request);
     }
 
-    return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+    if (pathname.startsWith("/api/") || wantsJson(request)) return applyHeaders(json({ error: "Not found." }, 404), request);
+    return applyHeaders(html(user ? renderNotFoundPage({ user }) : renderErrorPage(404), 404), request);
   } catch (err) {
     const status = err.statusCode || 500;
     const message = status === 500 ? "Something went wrong." : err.message;
@@ -1086,6 +1119,6 @@ export async function handleRequest(request) {
     if (status === 400 || status === 403 || status === 413) {
       return applyHeaders(html(renderNotFoundPage({ customer: pathname.startsWith("/e/") || pathname.startsWith("/i/") }), status), request);
     }
-    return applyHeaders(html(renderNotFoundPage({}), 500), request);
+    return applyHeaders(html(renderErrorPage(500), 500), request);
   }
 }

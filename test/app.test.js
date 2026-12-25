@@ -351,16 +351,76 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.equal(faviconIco.status, 200);
     assert.match(faviconIco.headers.get("content-type") || "", /image\/svg\+xml|image\/x-icon/);
 
-    const gallery = await req("/designs");
-    assert.match(gallery.text, /Ten design drafts/);
-    for (let n = 1; n <= 10; n++) {
-      const page = await req(`/designs/${n}`);
-      assert.equal(page.status, 200);
-      assert.match(page.text, new RegExp(`Design ${n} of 10`));
-      assert.match(page.text, /KovaQuote/);
-      assert.match(page.text, /Sample Service Co/);
-      assert.doesNotMatch(page.text, /hero-desk|phone-estimate|Your app/);
+    const removedDesigns = await req("/designs");
+    assert.equal(removedDesigns.status, 404);
+
+    const demoRedirect = await req("/demo");
+    assert.equal(demoRedirect.status, 301);
+    assert.equal(demoRedirect.headers.get("location"), "/contact");
+
+    const ogImgRes = await req("/og/kovaquote-og.png");
+    assert.equal(ogImgRes.status, 200);
+    assert.match(ogImgRes.headers.get("content-type") || "", /image\/png/);
+
+    for (const mktPath of [
+      "/customers",
+      "/customers/plumbing-owner",
+      "/customers/exterior-crew",
+      "/switch",
+      "/compare/jobber",
+      "/compare/joist",
+      "/about",
+      "/quote-templates",
+      "/quote-templates/plumbing",
+      "/quote-templates/electrical",
+      "/quote-templates/hvac",
+      "/quote-templates/landscaping",
+      "/contact",
+      "/security",
+      "/status",
+      "/legal/terms",
+      "/legal/privacy",
+      "/legal/dpa",
+      "/legal/cookies",
+      "/thanks/demo",
+      "/thanks/signup",
+    ]) {
+      const r = await req(mktPath);
+      assert.equal(r.status, 200, mktPath);
+      assert.match(r.text, /og:image/, mktPath);
+      assert.doesNotMatch(r.text, /Colton|Volos|coltonj231/i, mktPath);
     }
+
+    const unknownHtml = await req("/definitely-not-a-real-route");
+    assert.equal(unknownHtml.status, 404);
+    assert.match(unknownHtml.text, /That page is not here/);
+
+    const badDemo = await req("/api/demo-requests", {
+      method: "POST",
+      json: { name: "Alex", email: "not-an-email" },
+    });
+    assert.equal(badDemo.status, 400);
+
+    const botDemo = await req("/api/demo-requests", {
+      method: "POST",
+      form: { name: "Bot", email: "bot@example.com", company_website: "http://spam.test" },
+    });
+    assert.equal(botDemo.status, 303);
+    assert.equal(botDemo.headers.get("location"), "/thanks/demo");
+
+    const goodDemo = await req("/api/demo-requests", {
+      method: "POST",
+      json: { name: "Jamie", email: "jamie@plumb.test", trade: "Plumbing", crew_size: "2-5", message: "Need fast quotes" },
+    });
+    assert.equal(goodDemo.status, 201);
+    assert.ok(goodDemo.json().id);
+
+    const formDemo = await req("/api/demo-requests", {
+      method: "POST",
+      form: { name: "Sam", email: "sam@hvac.test", trade: "HVAC", crew_size: "1 (solo)", message: "Walkthrough" },
+    });
+    assert.equal(formDemo.status, 303);
+    assert.equal(formDemo.headers.get("location"), "/thanks/demo");
   });
 
   test("signup does not reveal an existing email, and password length is capped", async () => {
@@ -2098,12 +2158,18 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.match(sitemap.text, /\/pricing/);
     assert.match(sitemap.text, /https:\/\/kovaquote\.test/);
 
-    const terms = await req("/terms");
+    const termsRedirect = await req("/terms");
+    assert.equal(termsRedirect.status, 301);
+    assert.equal(termsRedirect.headers.get("location"), "/legal/terms");
+    const terms = await req("/legal/terms");
     assert.equal(terms.status, 200);
     assert.match(terms.text, /does not process customer invoice payments/);
-    assert.doesNotMatch(terms.text, /Colton|Volos|@gmail|Facebook/i);
+    assert.doesNotMatch(terms.text, /Colton|Volos|coltonj231|Facebook/i);
 
-    const privacy = await req("/privacy");
+    const privacyRedirect = await req("/privacy");
+    assert.equal(privacyRedirect.status, 301);
+    assert.equal(privacyRedirect.headers.get("location"), "/legal/privacy");
+    const privacy = await req("/legal/privacy");
     assert.equal(privacy.status, 200);
     assert.match(privacy.text, /does not send texts or emails/);
 
@@ -2139,7 +2205,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     const home = await req("/", { cookie });
     assert.doesNotMatch(home.text, /Design drafts/);
     const designs = await req("/designs");
-    assert.equal(designs.status, 200);
+    assert.equal(designs.status, 404);
   });
 
   test("recovery codes reset a password without email and stay generic on failure", async () => {

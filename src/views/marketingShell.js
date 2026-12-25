@@ -52,6 +52,7 @@ export function marketingShell({
   bodyHtml = "",
   jsonLd = "",
   preloadHeroImage = false,
+  robots = "",
 }) {
   const base = canonicalBaseUrl();
   const canonicalUrl = `${base}${canonicalPath === "/" ? "/" : canonicalPath}`;
@@ -81,7 +82,12 @@ export function marketingShell({
   <meta property="og:title" content="${escapeHtml(fullTitle)}">
   <meta property="og:description" content="${escapeHtml(metaDesc)}">
   <meta property="og:url" content="${escapeHtml(canonicalUrl)}">
+  ${robots ? `<meta name="robots" content="${escapeHtml(robots)}">` : ""}
+  <meta property="og:image" content="${escapeHtml(base)}/og/kovaquote-og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="${escapeHtml(base)}/og/kovaquote-og.png">
   <meta name="twitter:title" content="${escapeHtml(fullTitle)}">
   <meta name="twitter:description" content="${escapeHtml(metaDesc)}">
   <meta name="theme-color" content="#F4F1EA">
@@ -207,8 +213,8 @@ export function marketingShell({
       <div class="footer-bottom">
         <span>&copy; 2026 ${escapeHtml(APP_NAME)}. Built for service crews.</span>
         <div class="footer-legal">
-          <a href="/terms">Terms</a>
-          <a href="/privacy">Privacy</a>
+          <a href="/legal/terms">Terms</a>
+          <a href="/legal/privacy">Privacy</a>
           <a href="/legal/cookies">Cookies</a>
         </div>
       </div>
