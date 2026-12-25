@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalBaseUrl, loginDelayMs, shareBaseUrl, isDevResetVisible } from "./config.js";
+import { INDEXNOW_KEY_PATH, INDEXNOW_KEY } from "./indexnow.js";
+import { QUOTE_TEMPLATE_SLUGS } from "../views/marketing/quoteTemplates.js";
 import {
   applyStripeEvent,
   billingConfigured,
@@ -273,6 +275,12 @@ function sitemapXml() {
     "/quote-templates/electrical",
     "/quote-templates/hvac",
     "/quote-templates/landscaping",
+    "/quote-templates/pressure-washing",
+    "/quote-templates/painting",
+    "/quote-templates/roofing",
+    "/quote-templates/handyman",
+    "/quote-templates/cleaning",
+    "/quote-templates/tree-service",
     "/contact",
     "/security",
     "/status",
@@ -331,6 +339,9 @@ export async function handleRequest(request) {
     }
     if (method === "GET" && pathname === "/sitemap.xml") {
       return applyHeaders(new Response(sitemapXml(), { headers: { "content-type": "application/xml; charset=utf-8" } }), request);
+    }
+    if (method === "GET" && pathname === INDEXNOW_KEY_PATH) {
+      return applyHeaders(new Response(INDEXNOW_KEY, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } }), request);
     }
 
     if (pathname === "/api/stripe/webhook" && rawMethod === "POST") {
@@ -473,8 +484,8 @@ export async function handleRequest(request) {
     if (method === "GET" && pathname === "/quote-templates") {
       return applyHeaders(html(renderQuoteTemplatesHubPage()), request);
     }
-    const qtMatch = pathname.match(/^\/quote-templates\/(plumbing|electrical|hvac|landscaping)$/);
-    if (method === "GET" && qtMatch) {
+    const qtMatch = pathname.match(/^\/quote-templates\/([a-z-]+)$/);
+    if (method === "GET" && qtMatch && QUOTE_TEMPLATE_SLUGS.includes(qtMatch[1])) {
       return applyHeaders(html(renderQuoteTemplatePage(qtMatch[1])), request);
     }
     if (method === "GET" && pathname === "/contact") {

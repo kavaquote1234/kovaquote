@@ -104,4 +104,42 @@
       btn.addEventListener("click", () => setPeriod(btn.getAttribute("data-billing-opt")));
     }
   }
+
+  /* Quote template pages: copy plain-text template and print */
+  const copyBtns = Array.from(document.querySelectorAll("[data-copy-template]"));
+  for (const btn of copyBtns) {
+    btn.addEventListener("click", async () => {
+      const src = document.getElementById(btn.getAttribute("data-copy-template") || "");
+      const status = btn.parentElement ? btn.parentElement.querySelector("[data-copy-status]") : null;
+      if (!src) return;
+      const text = src.textContent || "";
+      let ok = false;
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        }
+      } catch {
+        ok = false;
+      }
+      if (!ok) {
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(src);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          ok = document.execCommand("copy");
+          sel.removeAllRanges();
+        } catch {
+          ok = false;
+        }
+      }
+      if (status) status.textContent = ok ? "Copied" : "Select the text below and copy it";
+    });
+  }
+
+  for (const btn of Array.from(document.querySelectorAll("[data-print-template]"))) {
+    btn.addEventListener("click", () => window.print());
+  }
 })();

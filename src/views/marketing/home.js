@@ -1,5 +1,5 @@
 import { marketingShell } from "../marketingShell.js";
-import { screenPicture, orgJsonLdObject } from "./helpers.js";
+import { screenPicture, orgJsonLdObject, breadcrumbJsonLd } from "./helpers.js";
 import { canonicalBaseUrl } from "../../lib/config.js";
 
 const MECHANIC_BEATS = [
@@ -255,12 +255,16 @@ export function renderHomePage() {
         applicationCategory: "BusinessApplication",
         operatingSystem: "Web",
         url: `${base}/`,
+        description: "Phone-first quoting app for solo and small service businesses. Build a quote on site, text one link, get it signed with no customer account, and turn it into an invoice with 0% fees.",
+        image: `${base}/og/kovaquote-og.png`,
+        publisher: { "@type": "Organization", name: "KovaQuote", url: base },
         offers: [
           { "@type": "Offer", price: "0", priceCurrency: "USD", name: "Free" },
           { "@type": "Offer", price: "19", priceCurrency: "USD", name: "Unlimited Monthly" },
           { "@type": "Offer", price: "149", priceCurrency: "USD", name: "Unlimited Yearly" },
         ],
       },
+      breadcrumbJsonLd([{ name: "Home", path: "/" }], base),
     ],
     preloadHeroImage: true,
   });

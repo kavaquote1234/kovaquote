@@ -171,6 +171,19 @@ export function renderHowItWorksPage() {
         { name: "Home", path: "/" },
         { name: "How it works", path: "/how-it-works" },
       ], base),
+      {
+        "@context": "https://schema.org",
+        "@type": "HowTo",
+        name: "How to send a quote and get paid with KovaQuote",
+        description: "Five steps from driveway walkthrough to paid invoice, all on one phone.",
+        step: STAGES.map((stage, idx) => ({
+          "@type": "HowToStep",
+          position: idx + 1,
+          name: stage.name,
+          text: `${stage.heading} ${stage.body}`,
+          url: `${base}/how-it-works`,
+        })),
+      },
     ],
     preloadHeroImage: true,
   });

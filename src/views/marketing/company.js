@@ -2,85 +2,7 @@ import { marketingShell } from "../marketingShell.js";
 import { orgJsonLdObject, breadcrumbJsonLd } from "./helpers.js";
 import { canonicalBaseUrl } from "../../lib/config.js";
 import { escapeHtml } from "../../lib/security.js";
-
-const TEMPLATES = [
-  {
-    num: "01",
-    slug: "plumbing",
-    name: "Plumbing quote template",
-    trade: "Plumbing",
-    summary: "Water heater replacement, pan, expansion tank, valve swap, and disposal haul-away.",
-    metaTitle: "Plumbing quote template — KovaQuote",
-    metaDesc: "Reusable residential plumbing estimate template with line items, units, exclusions, and valid-until terms. Start quoting free on your phone.",
-    rows: [
-      ["50-gal gas water heater supply and install", "1", "unit", "$1,850.00"],
-      ["Drain pan, expansion tank, brass ball shutoff", "1", "kit", "$265.00"],
-      ["Old unit drain, removal, and haul-away", "1", "job", "$145.00"],
-      ["Tax (7.5%)", "—", "—", "$169.50"],
-    ],
-    total: "$2,429.50",
-    scopeNotes: "Includes standard venting reconnection, cold-water flex line, and leak check on completion.",
-    exclusions: "Excludes drywall patching, flue relocation, or code-required gas line resizing if discovered after drain-down.",
-    validUntil: "Valid for 14 days from issue date.",
-  },
-  {
-    num: "02",
-    slug: "electrical",
-    name: "Electrical quote template",
-    trade: "Electrical",
-    summary: "Level 2 EV charger circuit with 50A breaker, copper run, and permit allowance.",
-    metaTitle: "Electrical quote template — KovaQuote",
-    metaDesc: "Reusable electrical estimate template with breaker, wire run, permit allowance, exclusions, and valid-until terms. Quote free on your phone.",
-    rows: [
-      ["50A two-pole breaker and wall charger mount", "1", "circuit", "$640.00"],
-      ["6/3 copper NM-B run (unfinished basement)", "45", "ft", "$315.00"],
-      ["Load calculation, permit filing, inspection", "1", "permit", "$225.00"],
-      ["Material tax (7.5%)", "—", "—", "$41.25"],
-    ],
-    total: "$1,221.25",
-    scopeNotes: "Assumes open breaker space in existing 200A main panel and clear basement access.",
-    exclusions: "Excludes drywall repair, painting, trenching, or utility service upgrade.",
-    validUntil: "Valid for 10 days due to copper and breaker pricing.",
-  },
-  {
-    num: "03",
-    slug: "hvac",
-    name: "HVAC quote template",
-    trade: "HVAC",
-    summary: "3-ton condenser and matched evaporator coil replacement with EPA recovery.",
-    metaTitle: "HVAC quote template — KovaQuote",
-    metaDesc: "Reusable HVAC estimate template for condenser and coil replacements with line items, exclusions, and valid-until terms. Start free on your phone.",
-    rows: [
-      ["3-ton 15 SEER2 condenser and matched coil", "1", "system", "$4,650.00"],
-      ["Line-set flush, filter drier, pad, whip, startup", "1", "install", "$1,480.00"],
-      ["EPA refrigerant recovery and unit disposal", "1", "unit", "$240.00"],
-      ["Tax (7.5%)", "—", "—", "$477.75"],
-    ],
-    total: "$6,847.75",
-    scopeNotes: "Includes static pressure check, temperature split test, and manufacturer warranty registration.",
-    exclusions: "Excludes main electrical disconnect upgrade, crane lift, or ductwork replacement.",
-    validUntil: "Valid for 14 days subject to distributor stock.",
-  },
-  {
-    num: "04",
-    slug: "landscaping",
-    name: "Landscaping quote template",
-    trade: "Landscaping",
-    summary: "Spring bed cleanup, deep spade edging, 8 cubic yards hardwood mulch, and dump fee.",
-    metaTitle: "Landscaping quote template — KovaQuote",
-    metaDesc: "Reusable landscaping quote template for cleanups, mulch by the yard, edging, and haul-away with clear exclusions. Start quoting free.",
-    rows: [
-      ["Shrub pruning, weeding, and spade edging", "6", "crew hrs", "$540.00"],
-      ["Double-shredded hardwood mulch installed", "8", "cu yds", "$920.00"],
-      ["Green-waste loading and dump disposal", "1", "load", "$135.00"],
-      ["Tax (7.5%)", "—", "—", "$119.63"],
-    ],
-    total: "$1,714.63",
-    scopeNotes: "Covers front and side foundation beds; leaves and trimmings blown clean from walks and drive.",
-    exclusions: "Excludes irrigation head repairs, tree removal, or back fence-line clearing unless added.",
-    validUntil: "Valid for 21 days from walkthrough date.",
-  },
-];
+import { QUOTE_TEMPLATES, findQuoteTemplate } from "./quoteTemplates.js";
 
 export function renderAboutPage() {
   const base = canonicalBaseUrl();
@@ -155,11 +77,68 @@ export function renderAboutPage() {
   });
 }
 
+function templatePlainText(tpl) {
+  const pad = (s, n) => String(s).padEnd(n, " ");
+  const w1 = Math.max(9, ...tpl.rows.map((r) => r[0].length)) + 2;
+  const lines = [
+    `${tpl.trade.toUpperCase()} QUOTE`,
+    "",
+    "From: [Your business name] | [Phone] | [Email]",
+    "To: [Customer name] | [Job address] | [Phone or email]",
+    "Quote #: [Number]    Date: [Date]    Valid until: [Date]",
+    "",
+    pad("Line item", w1) + pad("Qty", 7) + pad("Unit", 11) + "Amount",
+    "-".repeat(w1 + 7 + 11 + 10),
+    ...tpl.rows.map(([item, qty, unit, amt]) => pad(item, w1) + pad(qty, 7) + pad(unit, 11) + amt),
+    "-".repeat(w1 + 7 + 11 + 10),
+    pad("Total", w1 + 7 + 11) + tpl.total,
+    "",
+    "SCOPE NOTES",
+    tpl.scopeNotes,
+    "",
+    "NOT INCLUDED",
+    tpl.exclusions,
+    "",
+    "TERMS",
+    tpl.validUntil,
+    ...tpl.terms.map((t) => `- ${t}`),
+    "",
+    "Customer approval: [Name]    Date: [Date]",
+  ];
+  return lines.join("\\n");
+}
+
+function faqJsonLd(faqs) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: faqs.map(([q, a]) => ({
+      "@type": "Question",
+      name: q,
+      acceptedAnswer: { "@type": "Answer", text: a },
+    })),
+  };
+}
+
+function templateListJsonLd(base) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    name: "Free trade quote templates",
+    itemListElement: QUOTE_TEMPLATES.map((t, idx) => ({
+      "@type": "ListItem",
+      position: idx + 1,
+      name: t.name,
+      url: `${base}/quote-templates/${t.slug}`,
+    })),
+  };
+}
+
 export function renderQuoteTemplatesHubPage() {
   const base = canonicalBaseUrl();
-  const rows = TEMPLATES.map((t) => `<li class="trade-row">
+  const rows = QUOTE_TEMPLATES.map((t, idx) => `<li class="trade-row">
     <a class="trade-link" href="/quote-templates/${t.slug}">
-      <span class="trade-num mono">${t.num}</span>
+      <span class="trade-num mono">${String(idx + 1).padStart(2, "0")}</span>
       <span class="trade-name">${t.trade}</span>
       <span class="trade-detail">${t.summary}</span>
       <span class="trade-arrow mono" aria-hidden="true">-&gt;</span>
@@ -173,7 +152,7 @@ export function renderQuoteTemplatesHubPage() {
           <a href="/">Home</a><span aria-hidden="true">/</span><span>Quote templates</span>
         </nav>
         <h1 id="qt-hub-heading" class="hiw-statement">Reusable trade quote templates built for phone bids.</h1>
-        <p class="lead hiw-lead">Copy the line-item structure, scope notes, exclusions, and valid-until terms straight into your KovaQuote account.</p>
+        <p class="lead hiw-lead">Copy the line-item structure, scope notes, exclusions, and valid-until terms straight into your KovaQuote account. Every template is free to use, with a printable layout and a plain-text version you can copy.</p>
       </div>
     </section>
 
@@ -183,12 +162,29 @@ export function renderQuoteTemplatesHubPage() {
       </div>
     </section>
 
-    <section class="band band-paper close-band" aria-labelledby="qt-close-heading">
+    <section class="band band-paper" aria-labelledby="qt-anatomy-heading">
+      <div class="container">
+        <div class="prose-wide">
+          <p class="eyebrow">What every quote needs</p>
+          <h2 id="qt-anatomy-heading" class="display-h2">The parts of a quote customers approve faster.</h2>
+          <dl class="faq-dl qt-notes">
+            <div class="faq-item"><dt class="faq-q">Your details and the customer's</dt><dd class="faq-a">Business name, phone, and email, plus the customer name, job address, quote number, and date.</dd></div>
+            <div class="faq-item"><dt class="faq-q">Line items with quantity and unit</dt><dd class="faq-a">One line per part of the job, with the quantity and the unit it is priced by: hour, square foot, cubic yard, square, or item.</dd></div>
+            <div class="faq-item"><dt class="faq-q">Scope notes</dt><dd class="faq-a">What the price includes, written plainly enough that the customer and your crew read it the same way.</dd></div>
+            <div class="faq-item"><dt class="faq-q">Not included</dt><dd class="faq-a">The work a customer might assume is covered, such as patching, permits, haul-away, or stump grinding.</dd></div>
+            <div class="faq-item"><dt class="faq-q">Totals, tax, and valid-until date</dt><dd class="faq-a">Subtotal, tax if you charge it, the total, and how long the price holds.</dd></div>
+            <div class="faq-item"><dt class="faq-q">Terms and approval</dt><dd class="faq-a">Deposit, payment methods, change-order handling, and a place for the customer to approve.</dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-raised close-band" aria-labelledby="qt-close-heading">
       <div class="container">
         <div class="close-inner">
           <h2 id="qt-close-heading" class="display-h2 close-title">Save your own line items once and reuse them on every job.</h2>
           <div class="close-actions">
-            <a class="btn btn-primary" href="/signup">Start a free quote</a>
+            <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
             <a class="link-underlined" href="/how-it-works">See how it works</a>
           </div>
           <p class="hero-friction">Free for 5 quotes a month. No card.</p>
@@ -198,8 +194,8 @@ export function renderQuoteTemplatesHubPage() {
   `;
 
   return marketingShell({
-    title: "Trade quote templates — Plumbing, electrical, HVAC, landscaping",
-    description: "4 reusable service quote templates with line items, quantities, exclusions, and valid-until terms. Use any layout free in KovaQuote.",
+    title: "Free trade quote templates — plumbing, HVAC, roofing, painting, and more",
+    description: "10 free, reusable trade quote templates with line items, quantities, scope notes, exclusions, and terms. Copy, print, or send any layout free in KovaQuote.",
     canonicalPath: "/quote-templates",
     currentPath: "/quote-templates",
     bodyHtml,
@@ -209,12 +205,13 @@ export function renderQuoteTemplatesHubPage() {
         { name: "Home", path: "/" },
         { name: "Quote templates", path: "/quote-templates" },
       ], base),
+      templateListJsonLd(base),
     ],
   });
 }
 
 export function renderQuoteTemplatePage(slug) {
-  const tpl = TEMPLATES.find((t) => t.slug === slug);
+  const tpl = findQuoteTemplate(slug);
   if (!tpl) return null;
   const base = canonicalBaseUrl();
   const rowsHtml = tpl.rows.map(([item, qty, unit, amt]) => `<tr>
@@ -223,6 +220,26 @@ export function renderQuoteTemplatePage(slug) {
     <td class="mono">${escapeHtml(unit)}</td>
     <td class="mono num-col">${escapeHtml(amt)}</td>
   </tr>`).join("");
+
+  const lineItemsHtml = tpl.lineItems.map(([item, unit, note]) => `<tr>
+    <td>${escapeHtml(item)}</td>
+    <td class="mono">${escapeHtml(unit)}</td>
+    <td>${escapeHtml(note)}</td>
+  </tr>`).join("");
+
+  const tipsHtml = tpl.tips.map((t) => `<li>${escapeHtml(t)}</li>`).join("");
+  const termsHtml = tpl.terms.map((t) => `<li>${escapeHtml(t)}</li>`).join("");
+  const faqHtml = tpl.faqs.map(([q, a]) => `<div class="faq-item"><dt class="faq-q">${escapeHtml(q)}</dt><dd class="faq-a">${escapeHtml(a)}</dd></div>`).join("");
+
+  const related = QUOTE_TEMPLATES.filter((t) => t.slug !== slug);
+  const relatedHtml = related.map((t, idx) => `<li class="trade-row">
+    <a class="trade-link" href="/quote-templates/${t.slug}">
+      <span class="trade-num mono">${String(idx + 1).padStart(2, "0")}</span>
+      <span class="trade-name">${t.trade}</span>
+      <span class="trade-detail">${t.summary}</span>
+      <span class="trade-arrow mono" aria-hidden="true">-&gt;</span>
+    </a>
+  </li>`).join("");
 
   const bodyHtml = `
     <section class="hiw-intro band-paper" aria-labelledby="qt-heading">
@@ -235,6 +252,11 @@ export function renderQuoteTemplatePage(slug) {
         <p class="eyebrow">Reusable template (sample numbers)</p>
         <h1 id="qt-heading" class="hiw-statement ind-ex-heading">${escapeHtml(tpl.name)}</h1>
         <p class="lead hiw-lead">${escapeHtml(tpl.summary)}</p>
+        <div class="hero-actions qt-actions qt-no-print">
+          <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
+          <button class="btn btn-secondary" type="button" data-print-template>Print this template</button>
+        </div>
+        <p class="hero-friction">Free for 5 quotes a month. No card.</p>
       </div>
     </section>
 
@@ -260,12 +282,95 @@ export function renderQuoteTemplatePage(slug) {
       </div>
     </section>
 
-    <section class="band band-paper close-band" aria-labelledby="qt-cta-heading">
+    <section class="band band-paper" aria-labelledby="qt-intro-heading">
+      <div class="container">
+        <div class="prose-wide">
+          <p class="eyebrow">How to use it</p>
+          <h2 id="qt-intro-heading" class="display-h2">Writing a ${escapeHtml(tpl.trade.toLowerCase())} quote that is easy to approve.</h2>
+          <p class="feat-body">${escapeHtml(tpl.intro)}</p>
+          <h3 class="qt-subhead">Common ${escapeHtml(tpl.trade.toLowerCase())} line items</h3>
+          <table class="example-quote-table qt-lines">
+            <thead>
+              <tr><th scope="col">Line item</th><th scope="col">Usually priced</th><th scope="col">What to note</th></tr>
+            </thead>
+            <tbody>${lineItemsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-raised" aria-labelledby="qt-tips-heading">
+      <div class="container">
+        <div class="qt-two-col">
+          <div>
+            <p class="eyebrow">Before you send</p>
+            <h2 id="qt-tips-heading" class="display-h2 qt-subhead-lg">Details worth checking</h2>
+            <ul class="qt-bullets">${tipsHtml}</ul>
+          </div>
+          <div>
+            <p class="eyebrow">Terms</p>
+            <h2 class="display-h2 qt-subhead-lg">Payment and change terms</h2>
+            <ul class="qt-bullets">${termsHtml}</ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-paper" aria-labelledby="qt-copy-heading">
+      <div class="container">
+        <div class="prose-wide">
+          <p class="eyebrow">Copy or print</p>
+          <h2 id="qt-copy-heading" class="display-h2">Plain-text ${escapeHtml(tpl.trade.toLowerCase())} quote template</h2>
+          <p class="feat-body">Copy this into a document, email, or text, then replace the bracketed fields and sample numbers with your own.</p>
+          <div class="qt-copy-actions qt-no-print">
+            <button class="btn btn-secondary" type="button" data-copy-template="qt-plain-text">Copy template</button>
+            <button class="btn btn-secondary" type="button" data-print-template>Print</button>
+            <span class="mono t-muted qt-copy-status" data-copy-status role="status" aria-live="polite"></span>
+          </div>
+          <pre class="qt-plain" id="qt-plain-text">${escapeHtml(templatePlainText(tpl))}</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-raised qt-no-print" aria-labelledby="qt-send-heading">
+      <div class="container">
+        <div class="focus-block cancel-box">
+          <p class="eyebrow">Send it as a link</p>
+          <h2 id="qt-send-heading" class="display-h2 cancel-title">Turn this template into a quote your customer can approve.</h2>
+          <p class="cancel-body">Build the quote on your phone with saved line items, text one private link from your own number, and your customer approves with no account. One tap turns an approved quote into an invoice with your direct payment details.</p>
+          <div class="close-actions qt-actions">
+            <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
+            <a class="link-underlined" href="${escapeHtml(tpl.industry)}">KovaQuote for ${escapeHtml(tpl.trade.toLowerCase())}</a>
+          </div>
+          <p class="hero-friction">Free for 5 quotes a month. No card.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-paper qt-no-print" aria-labelledby="qt-faq-heading">
+      <div class="container">
+        <div class="prose-wide">
+          <p class="eyebrow">Questions</p>
+          <h2 id="qt-faq-heading" class="display-h2">${escapeHtml(tpl.trade)} quote questions</h2>
+          <dl class="faq-dl qt-notes">${faqHtml}</dl>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-raised qt-no-print" aria-labelledby="qt-more-heading">
+      <div class="container">
+        <div class="trades-head"><p class="eyebrow">More templates</p><h2 id="qt-more-heading" class="display-h2">Quote templates for other trades.</h2></div>
+        <ul class="trade-list">${relatedHtml}</ul>
+        <div class="simple-grid-link"><a class="link-underlined" href="/quote-templates">All quote templates &rarr;</a></div>
+      </div>
+    </section>
+
+    <section class="band band-paper close-band qt-no-print" aria-labelledby="qt-cta-heading">
       <div class="container">
         <div class="close-inner">
           <h2 id="qt-cta-heading" class="display-h2 close-title">Use this layout in KovaQuote.</h2>
           <div class="close-actions">
-            <a class="btn btn-primary" href="/signup">Start a free quote</a>
+            <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
             <a class="link-underlined" href="/quote-templates">All quote templates</a>
           </div>
           <p class="hero-friction">Free for 5 quotes a month. No card.</p>
@@ -287,6 +392,7 @@ export function renderQuoteTemplatePage(slug) {
         { name: "Quote templates", path: "/quote-templates" },
         { name: tpl.trade, path: `/quote-templates/${tpl.slug}` },
       ], base),
+      faqJsonLd(tpl.faqs),
     ],
   });
 }
