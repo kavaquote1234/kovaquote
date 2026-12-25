@@ -90,8 +90,8 @@ export function renderCustomersHubPage() {
         <div class="close-inner">
           <h2 id="cust-close-heading" class="display-h2 close-title">Test the workflow on your next five jobs.</h2>
           <div class="close-actions">
-            <a class="btn btn-primary" href="/signup">Start a free quote</a>
-            <a class="btn btn-secondary" href="/contact">Book a demo</a>
+            <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
+            <a class="btn btn-secondary" href="/pricing">See pricing</a>
           </div>
           <p class="hero-friction">Free for 5 quotes a month. No card.</p>
         </div>
@@ -101,7 +101,7 @@ export function renderCustomersHubPage() {
 
   return marketingShell({
     title: "Customer stories — KovaQuote",
-    description: "See how 1 to 10 person service crews quote on site, get signed approvals, and collect 0%-fee invoices with KovaQuote. Free for 5 quotes a month.",
+    description: "See how solo and small businesses quote on site, get signed approvals, and collect 0%-fee invoices with KovaQuote. Free for 5 quotes a month.",
     canonicalPath: "/customers",
     currentPath: "/customers",
     bodyHtml,
@@ -280,8 +280,8 @@ export function renderSwitchPage() {
         <div class="close-inner">
           <h2 id="switch-close-heading" class="display-h2 close-title">Set up your account in two minutes.</h2>
           <div class="close-actions">
-            <a class="btn btn-primary" href="/signup">Start a free quote</a>
-            <a class="btn btn-secondary" href="/contact">Book a demo</a>
+            <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
+            <a class="btn btn-secondary" href="/pricing">See pricing</a>
           </div>
           <p class="hero-friction">Free for 5 quotes a month. No card.</p>
         </div>
@@ -331,7 +331,7 @@ const COMPARISONS = {
     ],
     usTitle: "When KovaQuote is the better fit",
     usPoints: [
-      "You run a 1–10 person crew and already have a calendar you like.",
+      "You run a solo or small business and do not need huge dispatch software.",
       "You want to quote a job in four minutes on your phone and text one link from your own number.",
       "You get paid by check, Zelle, Venmo, Cash App, or bank transfer and refuse to lose 3% per invoice.",
     ],

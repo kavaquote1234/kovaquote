@@ -267,7 +267,8 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.match(landing.text, /KovaQuote/);
     assert.match(landing.text, /Send a quote in 4&nbsp;minutes\./);
     assert.match(landing.text, /Start a free quote/);
-    assert.match(landing.text, /Book a demo/);
+    assert.match(landing.text, /Start free &mdash; no card/);
+    assert.doesNotMatch(landing.text, /Book a demo/i);
     assert.match(landing.text, /Free for 5 quotes a month\. No card\./);
     assert.match(landing.text, /\[\[PROOF:/);
     assert.match(landing.text, /rel="canonical" href="https:\/\/kovaquote\.test\/"/);
@@ -336,6 +337,19 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       "/industries/hvac",
       "/industries/landscaping",
       "/industries/cleaning",
+      "/industries/roofing",
+      "/industries/painting",
+      "/industries/pressure-washing",
+      "/industries/handyman",
+      "/industries/tree-service",
+      "/industries/fencing",
+      "/industries/concrete",
+      "/industries/remodeling",
+      "/industries/window-gutter",
+      "/industries/junk-removal",
+      "/industries/pool-service",
+      "/industries/pest-control",
+      "/industries/flooring",
     ]) {
       const iRes = await req(indPath);
       assert.equal(iRes.status, 200, indPath);
@@ -356,7 +370,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
 
     const demoRedirect = await req("/demo");
     assert.equal(demoRedirect.status, 301);
-    assert.equal(demoRedirect.headers.get("location"), "/contact");
+    assert.equal(demoRedirect.headers.get("location"), "/signup");
 
     const ogImgRes = await req("/og/kovaquote-og.png");
     assert.equal(ogImgRes.status, 200);
@@ -383,6 +397,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       "/legal/dpa",
       "/legal/cookies",
       "/thanks/demo",
+      "/thanks/contact",
       "/thanks/signup",
     ]) {
       const r = await req(mktPath);

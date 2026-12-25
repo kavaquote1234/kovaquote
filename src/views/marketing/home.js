@@ -90,9 +90,9 @@ export function renderHomePage() {
       <div class="container">
         <div class="hero-grid">
           <div class="hero-copy">
-            <p class="eyebrow">For 1&ndash;10 person service businesses</p>
+            <p class="eyebrow">Built for solo and small businesses</p>
             <h1 id="hero-heading" class="display-h1 hero-title">Send a quote in 4&nbsp;minutes.</h1>
-            <p class="lead hero-sub">Price the job on your phone and get it signed.</p>
+            <p class="lead hero-sub">Simple phone quoting with zero learning curve. You do not need huge software just to quote a job and get paid.</p>
             <div class="hero-actions">
               <a class="btn btn-primary" href="/signup">Start a free quote</a>
               <a class="link-underlined" href="/how-it-works">See how it works</a>
@@ -119,7 +119,7 @@ export function renderHomePage() {
           <p class="eyebrow" id="problem-heading">The problem</p>
           <p class="problem-p">You quote a job in the driveway and promise to text the number tonight. By 8 p.m., three other calls came in and the notes are still on the dash.</p>
           <p class="problem-p">The homeowner already picked the crew that sent a clear price before lunch. Slow follow-up costs good tradespeople more work than price ever does.</p>
-          <p class="problem-p">Paper pads, buried texts, and bloated office software do not fit a truck cab. You need a clean quote sent in four minutes from your phone.</p>
+          <p class="problem-p">A small business does not need a massive dispatch suite just to price work. KovaQuote stays simple, easy to use on any phone, and takes four minutes.</p>
         </div>
       </div>
     </section>
@@ -200,6 +200,7 @@ export function renderHomePage() {
           <h2 id="trades-heading" class="display-h2">Built for crews that price on site.</h2>
         </div>
         <ul class="trade-list">${tradeRowsHtml}</ul>
+        <div style="margin-top:var(--s-24);"><a class="link-underlined" href="/industries">See all 18 trades &rarr;</a></div>
       </div>
     </section>
 
@@ -220,8 +221,8 @@ export function renderHomePage() {
         <div class="close-inner">
           <h2 id="close-heading" class="display-h2 close-title">Quote the next job from the truck.</h2>
           <div class="close-actions">
-            <a class="btn btn-primary" href="/signup">Start a free quote</a>
-            <a class="btn btn-secondary" href="/contact">Book a demo</a>
+            <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
+            <a class="btn btn-secondary" href="/pricing">See pricing</a>
           </div>
           <p class="hero-friction">Free for 5 quotes a month. No card.</p>
         </div>

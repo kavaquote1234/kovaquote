@@ -11,7 +11,7 @@ export function screenPicture({ name, alt, eager = false, className = "" }) {
   return `<picture>
   <source srcset="/screens/${safeName}.avif" type="image/avif">
   <source srcset="/screens/${safeName}.webp" type="image/webp">
-  <img${cls} src="/screens/${safeName}.png" alt="${safeAlt}" width="780" height="1688" ${loadAttrs}>
+  <img${cls} src="/screens/${safeName}.png" alt="${safeAlt}" width="1170" height="2532" ${loadAttrs}>
 </picture>`;
 }
 

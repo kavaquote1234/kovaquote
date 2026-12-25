@@ -241,8 +241,8 @@ export function renderMarketingPricingPage({ user = null, billingReady = false, 
         <div class="close-inner">
           <h2 id="pricing-close-heading" class="display-h2 close-title">Send your first five quotes free.</h2>
           <div class="close-actions">
-            <a class="btn btn-primary" href="/signup">Start a free quote</a>
-            <a class="btn btn-secondary" href="/contact">Book a demo</a>
+            <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
+            <a class="btn btn-secondary" href="/how-it-works">See how it works</a>
           </div>
           <p class="hero-friction">Free for 5 quotes a month. No card.</p>
         </div>

@@ -90,8 +90,8 @@ export function renderAboutPage() {
         <nav class="breadcrumb mono" aria-label="Breadcrumb">
           <a href="/">Home</a><span aria-hidden="true">/</span><span>About</span>
         </nav>
-        <h1 id="about-heading" class="hiw-statement">Built for 1&ndash;10 person crews who quote from the truck.</h1>
-        <p class="lead hiw-lead">Most trade software was built for 30-truck dispatch offices and takes 3% of every invoice. KovaQuote strips the job down to what wins work and collects cash.</p>
+        <h1 id="about-heading" class="hiw-statement">Built for solo and small businesses who quote from the truck.</h1>
+        <p class="lead hiw-lead">You do not need huge, bloated office software for a small business. KovaQuote stays simple, easy to use on a phone, and takes 0% of every invoice.</p>
       </div>
     </section>
 
@@ -126,8 +126,8 @@ export function renderAboutPage() {
         <div class="close-inner">
           <h2 id="about-close-heading" class="display-h2 close-title">Test KovaQuote on your next five jobs.</h2>
           <div class="close-actions">
-            <a class="btn btn-primary" href="/signup">Start a free quote</a>
-            <a class="btn btn-secondary" href="/contact">Book a demo</a>
+            <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
+            <a class="btn btn-secondary" href="/pricing">See pricing</a>
           </div>
           <p class="hero-friction">Free for 5 quotes a month. No card.</p>
         </div>
@@ -137,7 +137,7 @@ export function renderAboutPage() {
 
   return marketingShell({
     title: "About KovaQuote — Phone quoting for small service crews",
-    description: "Why KovaQuote exists: fast 4-minute phone quotes, written no-login approvals, and 0%-fee direct invoices for 1 to 10 person trade businesses.",
+    description: "Why KovaQuote exists: fast 4-minute phone quotes, written no-login approvals, and 0%-fee direct invoices for solo and small service businesses.",
     canonicalPath: "/about",
     currentPath: "/about",
     bodyHtml,
@@ -295,17 +295,17 @@ export function renderContactPage({ error = "", values = {} } = {}) {
     <section class="hiw-intro band-paper" aria-labelledby="contact-heading">
       <div class="container">
         <nav class="breadcrumb mono" aria-label="Breadcrumb">
-          <a href="/">Home</a><span aria-hidden="true">/</span><span>Contact &amp; demo</span>
+          <a href="/">Home</a><span aria-hidden="true">/</span><span>Contact</span>
         </nav>
-        <h1 id="contact-heading" class="hiw-statement">Book a 10-minute walkthrough or ask a direct question.</h1>
-        <p class="lead hiw-lead">Tell us your trade and crew size. We will show you the real phone workflow with zero sales fluff.</p>
+        <h1 id="contact-heading" class="hiw-statement">Questions about KovaQuote.</h1>
+        <p class="lead hiw-lead">Send us a note about setup, pricing, or switching. Or start using the Free plan right now with no card.</p>
       </div>
     </section>
 
-    <section class="band band-raised" aria-label="Demo and contact form">
+    <section class="band band-raised" aria-label="Contact form">
       <div class="container">
         <div class="contact-grid">
-          <form class="contact-form" method="POST" action="/api/demo-requests" novalidate>
+          <form class="contact-form" method="POST" action="/api/contact" novalidate>
             ${errHtml}
             <div class="field-row">
               <label class="field-label" for="demo-name">Your name</label>
@@ -339,7 +339,7 @@ export function renderContactPage({ error = "", values = {} } = {}) {
               <input id="company_website" name="company_website" type="text" tabindex="-1" autocomplete="off">
             </div>
             <div class="form-actions">
-              <button class="btn btn-primary" type="submit">Request walkthrough</button>
+              <button class="btn btn-primary" type="submit">Send a message</button>
               <a class="link-underlined" href="/signup">Or start free right now</a>
             </div>
           </form>
@@ -356,8 +356,8 @@ export function renderContactPage({ error = "", values = {} } = {}) {
   `;
 
   return marketingShell({
-    title: "Contact and book a demo — KovaQuote",
-    description: "Book a 10-minute KovaQuote walkthrough or email kovaquoteapp@gmail.com. Or start free for 5 quotes a month with no credit card.",
+    title: "Contact — KovaQuote",
+    description: "Send a question to KovaQuote support or email kovaquoteapp@gmail.com. Or start free for 5 quotes a month with no credit card.",
     canonicalPath: "/contact",
     currentPath: "/contact",
     bodyHtml,

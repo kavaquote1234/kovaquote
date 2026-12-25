@@ -677,13 +677,14 @@ textarea {
 .hero-band {
   position: relative;
   padding-top: var(--s-48);
-  padding-bottom: 0;
+  padding-bottom: var(--s-48);
   overflow-x: clip;
 }
 
 @media (min-width: 1024px) {
   .hero-band {
-    padding-top: var(--s-80);
+    padding-top: var(--s-64);
+    padding-bottom: var(--s-64);
   }
 }
 
@@ -761,27 +762,22 @@ textarea {
   margin: 0;
   width: 100%;
   max-width: 360px;
-  border-top: 1px solid var(--hairline);
-  border-left: 1px solid var(--hairline);
-  border-right: 1px solid var(--hairline);
-  border-bottom: 0;
-  background-color: var(--paper-raised);
-  box-shadow: var(--shadow-1);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-card);
+  overflow: hidden;
+  background-color: var(--paper);
 }
 
 @media (min-width: 1024px) {
   .hero-shot-frame {
-    /* Bleeds past the right content column on desktop, uncropped at the bottom */
-    width: 440px;
-    max-width: none;
-    margin-right: -64px;
+    width: 390px;
+    max-width: 100%;
   }
 }
 
 @media (min-width: 1360px) {
   .hero-shot-frame {
-    width: 520px;
-    margin-right: -128px;
+    width: 420px;
   }
 }
 

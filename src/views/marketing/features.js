@@ -74,7 +74,7 @@ export function renderFeaturesHubPage() {
           <span>Features</span>
         </nav>
         <h1 id="features-heading" class="hiw-statement">Four tools to price the work, get it signed, and get paid.</h1>
-        <p class="lead hiw-lead">Built for 1&ndash;10 person service crews working off a phone between jobs.</p>
+        <p class="lead hiw-lead">Built for solo and small businesses working off a phone between jobs. Simple to learn, zero bloated menus.</p>
       </div>
     </section>
 
@@ -253,8 +253,8 @@ function renderQuotesFeature(base) {
         <div class="close-inner">
           <h2 id="quotes-close-heading" class="display-h2 close-title">Send your next quote before you leave the driveway.</h2>
           <div class="close-actions">
-            <a class="btn btn-primary" href="/signup">Start a free quote</a>
-            <a class="btn btn-secondary" href="/contact">Book a demo</a>
+            <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
+            <a class="btn btn-secondary" href="/pricing">See pricing</a>
           </div>
           <p class="hero-friction">Free for 5 quotes a month. No card.</p>
         </div>
@@ -363,8 +363,8 @@ function renderInvoicingFeature(base) {
         <div class="close-inner">
           <h2 id="inv-close-heading" class="display-h2 close-title">Stop rewriting invoices at the kitchen table.</h2>
           <div class="close-actions">
-            <a class="btn btn-primary" href="/signup">Start a free quote</a>
-            <a class="btn btn-secondary" href="/contact">Book a demo</a>
+            <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
+            <a class="btn btn-secondary" href="/pricing">See pricing</a>
           </div>
           <p class="hero-friction">Free for 5 quotes a month. No card.</p>
         </div>
@@ -488,8 +488,8 @@ function renderPaymentsFeature(base) {
         <div class="close-inner">
           <h2 id="pay-close-heading" class="display-h2 close-title">Stop handing 3% of your labor to a middleman.</h2>
           <div class="close-actions">
-            <a class="btn btn-primary" href="/signup">Start a free quote</a>
-            <a class="btn btn-secondary" href="/contact">Book a demo</a>
+            <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
+            <a class="btn btn-secondary" href="/pricing">See pricing</a>
           </div>
           <p class="hero-friction">Free for 5 quotes a month. No card.</p>
         </div>
@@ -597,8 +597,8 @@ function renderFollowUpFeature(base) {
         <div class="close-inner">
           <h2 id="fu-close-heading" class="display-h2 close-title">Collect what you already earned.</h2>
           <div class="close-actions">
-            <a class="btn btn-primary" href="/signup">Start a free quote</a>
-            <a class="btn btn-secondary" href="/contact">Book a demo</a>
+            <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
+            <a class="btn btn-secondary" href="/pricing">See pricing</a>
           </div>
           <p class="hero-friction">Free for 5 quotes a month. No card.</p>
         </div>

@@ -248,6 +248,19 @@ function sitemapXml() {
     "/industries/hvac",
     "/industries/landscaping",
     "/industries/cleaning",
+    "/industries/roofing",
+    "/industries/painting",
+    "/industries/pressure-washing",
+    "/industries/handyman",
+    "/industries/tree-service",
+    "/industries/fencing",
+    "/industries/concrete",
+    "/industries/remodeling",
+    "/industries/window-gutter",
+    "/industries/junk-removal",
+    "/industries/pool-service",
+    "/industries/pest-control",
+    "/industries/flooring",
     "/customers",
     "/customers/plumbing-owner",
     "/customers/exterior-crew",
@@ -436,7 +449,7 @@ export async function handleRequest(request) {
     if (method === "GET" && pathname === "/industries") {
       return applyHeaders(html(renderIndustriesHubPage()), request);
     }
-    const industryMatch = pathname.match(/^\/industries\/(plumbing|electrical|hvac|landscaping|cleaning)$/);
+    const industryMatch = pathname.match(/^\/industries\/(plumbing|electrical|hvac|landscaping|cleaning|roofing|painting|pressure-washing|handyman|tree-service|fencing|concrete|remodeling|window-gutter|junk-removal|pool-service|pest-control|flooring)$/);
     if (method === "GET" && industryMatch) {
       return applyHeaders(html(renderIndustryPage(industryMatch[1])), request);
     }
@@ -468,9 +481,9 @@ export async function handleRequest(request) {
       return applyHeaders(html(renderContactPage()), request);
     }
     if (method === "GET" && pathname === "/demo") {
-      return applyHeaders(new Response(null, { status: 301, headers: { location: "/contact", "cache-control": "public, max-age=3600" } }), request);
+      return applyHeaders(new Response(null, { status: 301, headers: { location: "/signup", "cache-control": "public, max-age=3600" } }), request);
     }
-    if (method === "POST" && pathname === "/api/demo-requests") {
+    if (method === "POST" && (pathname === "/api/demo-requests" || pathname === "/api/contact")) {
       const ip = clientIp(request) || "anon";
       const rl = checkRateLimit(`demo:${ip}`, { max: 5, windowMs: 15 * 60_000 });
       if (!rl.allowed) {
@@ -482,7 +495,7 @@ export async function handleRequest(request) {
       const body = await readBody(request);
       if (String(body.company_website || "").trim()) {
         if (wantsJson(request)) return applyHeaders(json({ ok: true }, 201), request);
-        return applyHeaders(redirect("/thanks/demo"), request);
+        return applyHeaders(redirect(pathname === "/api/contact" ? "/thanks/contact" : "/thanks/demo"), request);
       }
       try {
         const saved = await createDemoRequest({
@@ -494,7 +507,7 @@ export async function handleRequest(request) {
           ipAddress: ip,
         });
         if (wantsJson(request)) return applyHeaders(json({ ok: true, id: saved.id }, 201), request);
-        return applyHeaders(redirect("/thanks/demo"), request);
+        return applyHeaders(redirect(pathname === "/api/contact" ? "/thanks/contact" : "/thanks/demo"), request);
       } catch (err) {
         if (wantsJson(request)) return applyHeaders(json({ error: err.message }, err.statusCode || 400), request);
         return applyHeaders(html(renderContactPage({ error: err.message, values: body }), err.statusCode || 400), request);
@@ -528,7 +541,7 @@ export async function handleRequest(request) {
     if (method === "GET" && legalMatch) {
       return applyHeaders(html(renderLegalPage(legalMatch[1])), request);
     }
-    const thanksMatch = pathname.match(/^\/thanks\/(demo|signup)$/);
+    const thanksMatch = pathname.match(/^\/thanks\/(demo|contact|signup)$/);
     if (method === "GET" && thanksMatch) {
       return applyHeaders(html(renderThanksPage(thanksMatch[1])), request);
     }

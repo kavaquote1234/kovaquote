@@ -109,14 +109,14 @@ export function renderLegalPage(slug) {
 }
 
 export function renderThanksPage(kind) {
-  const isDemo = kind === "demo";
-  const title = isDemo ? "Walkthrough request received" : "Account ready";
-  const h1 = isDemo ? "We got your walkthrough request." : "Your KovaQuote workspace is ready.";
+  const isDemo = kind === "demo" || kind === "contact";
+  const title = isDemo ? "Message received" : "Account ready";
+  const h1 = isDemo ? "Message received." : "Your KovaQuote workspace is ready.";
   const lead = isDemo
-    ? "We will reply to your email with a short time slot. You can also test the Free plan right now with no card."
+    ? "We will reply to your email soon. You can also start using the Free plan right now with no card."
     : "Open your workspace to save your first item prices and send your first quote in four minutes.";
   const primaryHref = isDemo ? "/signup" : "/";
-  const primaryLabel = isDemo ? "Start a free quote" : "Open workspace";
+  const primaryLabel = isDemo ? "Start free — no card" : "Open workspace";
 
   const bodyHtml = `
     <section class="band band-paper" aria-labelledby="thanks-heading">
@@ -137,8 +137,8 @@ export function renderThanksPage(kind) {
   return marketingShell({
     title: `${title} — ${APP_NAME}`,
     description: lead,
-    canonicalPath: isDemo ? "/thanks/demo" : "/thanks/signup",
-    currentPath: isDemo ? "/thanks/demo" : "/thanks/signup",
+    canonicalPath: kind === "contact" ? "/thanks/contact" : isDemo ? "/thanks/demo" : "/thanks/signup",
+    currentPath: kind === "contact" ? "/thanks/contact" : isDemo ? "/thanks/demo" : "/thanks/signup",
     bodyHtml,
     robots: "noindex, nofollow",
   });

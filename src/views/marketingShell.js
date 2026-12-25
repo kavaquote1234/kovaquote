@@ -15,6 +15,8 @@ const INDUSTRY_ITEMS = [
   { href: "/industries/hvac", title: "HVAC", desc: "Repair and install quotes sent from the truck." },
   { href: "/industries/landscaping", title: "Landscaping", desc: "Seasonal cleanups and hardscape bids by the yard or visit." },
   { href: "/industries/cleaning", title: "Cleaning", desc: "Room-by-room residential and move-out quotes." },
+  { href: "/industries/roofing", title: "Roofing", desc: "Tear-offs, leak repairs, and flashing bids from the ladder." },
+  { href: "/industries", title: "All 18 trades", desc: "Painting, handyman, concrete, tree, fencing, and more." },
 ];
 
 function orgJsonLd(base) {
@@ -116,7 +118,7 @@ export function marketingShell({
           ${renderDropdown("nav-industries", "Industries", INDUSTRY_ITEMS)}
           <li class="nav-item"><a class="nav-link" href="/pricing"${currentPath === "/pricing" ? ' aria-current="page"' : ""}>Pricing</a></li>
           <li class="nav-item"><a class="nav-link" href="/customers"${currentPath === "/customers" ? ' aria-current="page"' : ""}>Customers</a></li>
-          <li class="nav-item"><a class="btn btn-primary btn-sm" href="/contact">Book a demo</a></li>
+          <li class="nav-item"><a class="btn btn-primary btn-sm" href="/signup">Start free &mdash; no card</a></li>
         </ul>
       </nav>
 
@@ -140,8 +142,8 @@ export function marketingShell({
             <li><a class="mobile-drawer-link" href="/login">Sign in</a></li>
           </ul>
           <div class="mobile-drawer-actions">
-            <a class="btn btn-primary" href="/signup">Start a free quote</a>
-            <a class="btn btn-secondary" href="/contact">Book a demo</a>
+            <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
+            <a class="btn btn-secondary" href="/pricing">See pricing</a>
           </div>
         </div>
       </div>
@@ -159,7 +161,7 @@ export function marketingShell({
           <img class="brand-mark" src="/logo-mark.svg" alt="" width="32" height="32">
           <span class="footer-brand-name">${escapeHtml(APP_NAME)}</span>
         </a>
-        <p class="footer-tagline">Phone-first quoting and zero-fee invoicing for 1–10 person service businesses.</p>
+        <p class="footer-tagline">Built for solo and small businesses. Simple phone quoting and zero-fee invoicing.</p>
       </div>
 
       <div class="footer-grid">
@@ -194,7 +196,6 @@ export function marketingShell({
             <li><a class="footer-link" href="/customers">Customers</a></li>
             <li><a class="footer-link" href="/about">About</a></li>
             <li><a class="footer-link" href="/contact">Contact</a></li>
-            <li><a class="footer-link" href="/contact">Book a demo</a></li>
             <li><a class="footer-link" href="/security">Security</a></li>
             <li><a class="footer-link" href="/status">System status</a></li>
           </ul>
