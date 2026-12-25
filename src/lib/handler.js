@@ -1,0 +1,911 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { canonicalBaseUrl, loginDelayMs, shareBaseUrl, isDevResetVisible } from "./config.js";
+import {
+  applyStripeEvent,
+  billingConfigured,
+  constructWebhookEvent,
+  createCheckoutSession,
+  createPortalSession,
+  webhookConfigured,
+} from "./billing.js";
+import { formatCentsPlain } from "./money.js";
+import { csvCell } from "./security.js";
+import {
+  applyHeaders,
+  assertSafeWrite,
+  clientKey,
+  emailDelayKey,
+  extractFormItems,
+  html,
+  json,
+  readBody,
+  readRawBody,
+  readSessionToken,
+  redirect,
+  sessionCookie,
+  sleep,
+  submittedFormValues,
+  wantsJson,
+} from "./http.js";
+import {
+  authenticateUser,
+  changePassword,
+  clearLoginFailures,
+  consumePasswordReset,
+  consumeRecoveryCode,
+  convertEstimateToInvoice,
+  createEstimate,
+  createPasswordReset,
+  createSavedItem,
+  createSession,
+  createUser,
+  deleteSavedItem,
+  deleteSession,
+  getApprovalRecordForOwner,
+  getEstimateForOwner,
+  getInvoiceForOwner,
+  getPlanUsage,
+  getPublicApprovalRecord,
+  getPublicEstimateByToken,
+  getPublicInvoiceByToken,
+  getUserBySessionToken,
+  listSavedItems,
+  listUnpaidInvoices,
+  listWorkspaceRecords,
+  markEstimateSent,
+  markInvoiceReminded,
+  markInvoiceSent,
+  recordLoginFailure,
+  regenerateRecoveryCode,
+  requestChangesByToken,
+  approveEstimateByToken,
+  declineEstimateByToken,
+  setInvoiceStatus,
+  signupSourceCounts,
+  updateEstimate,
+  updateUserSettings,
+} from "./store.js";
+import { renderDesignGallery, renderDesignVersion } from "../views/designs.js";
+import {
+  renderAuthPage,
+  renderEstimateBuilderPage,
+  renderEstimatePreviewPage,
+  renderHelpPage,
+  renderHomePage,
+  renderInvoicePage,
+  renderLandingPage,
+  renderLimitPage,
+  renderNotFoundPage,
+  renderPricingPage,
+  renderPublicEstimatePage,
+  renderPublicInvoicePage,
+  renderAcceptedVersionPage,
+  renderSettingsPage,
+  renderUnpaidInvoicesPage,
+  renderTermsPage,
+  renderPrivacyPage,
+} from "../views/pages.js";
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const PUBLIC_DIR = path.join(ROOT, "public");
+
+const STATIC_TYPES = {
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+};
+
+function serveStatic(pathname) {
+  if (pathname.includes("..") || pathname.includes("\\")) return null;
+  const allowed =
+    pathname === "/styles.css" ||
+    pathname === "/app.js" ||
+    pathname === "/favicon.svg" ||
+    pathname === "/favicon.ico" ||
+    pathname === "/logo.svg" ||
+    pathname === "/logo-mark.svg" ||
+    pathname === "/logo-inverse.svg" ||
+    pathname === "/logo-stacked.svg" ||
+    pathname === "/apple-touch-icon.png" ||
+    pathname === "/icon-192.png" ||
+    pathname === "/icon-512.png" ||
+    pathname === "/manifest.webmanifest" ||
+    /^\/screens\/[a-z0-9._-]+\.png$/.test(pathname) ||
+    /^\/photos\/[a-z0-9._-]+\.(jpg|jpeg|png|svg)$/.test(pathname);
+  if (!allowed) return null;
+  const fileName = pathname === "/favicon.ico" ? "favicon.svg" : pathname.slice(1);
+  const filePath = path.join(PUBLIC_DIR, fileName);
+  if (!filePath.startsWith(PUBLIC_DIR) || !fs.existsSync(filePath)) return null;
+  const ext = path.extname(filePath).toLowerCase();
+  return new Response(fs.readFileSync(filePath), {
+    status: 200,
+    headers: {
+      "content-type": STATIC_TYPES[ext] || "application/octet-stream",
+      "cache-control": "public, max-age=300",
+    },
+  });
+}
+
+function buildCsvExport(records) {
+  const header = ["Type", "Number", "Status", "Customer", "Contact", "Service", "Subtotal", "Tax", "Total", "Created", "Sent", "Approved", "Paid"];
+  const lines = [header.map(csvCell).join(",")];
+  for (const e of records.estimates) {
+    lines.push(
+      ["Estimate", `#${e.doc_number}`, e.status, e.customer_name, e.customer_contact, e.job_title, formatCentsPlain(e.subtotal_cents), formatCentsPlain(e.tax_cents), formatCentsPlain(e.total_cents), e.created_at || "", e.sent_at || "", e.approved_at || "", ""]
+        .map(csvCell)
+        .join(","),
+    );
+  }
+  for (const inv of records.invoices) {
+    const status = inv.status === "paid" && inv.paid_at ? "paid" : "unpaid";
+    lines.push(
+      ["Invoice", `#${inv.doc_number}`, status, inv.customer_name, inv.customer_contact, inv.job_title, formatCentsPlain(inv.subtotal_cents), formatCentsPlain(inv.tax_cents), formatCentsPlain(inv.total_cents), inv.created_at || "", inv.sent_at || "", "", inv.paid_at || ""]
+        .map(csvCell)
+        .join(","),
+    );
+  }
+  return lines.join("\r\n") + "\r\n";
+}
+
+function fail(request, err, user, { api = false, customer = false } = {}) {
+  const status = err.statusCode || 500;
+  const message = status === 500 ? "Something went wrong." : err.message;
+  if (api || wantsJson(request)) return json({ error: message }, status);
+  if (status === 402) return html(renderLimitPage({ user, usage: { used: 5, limit: 5 } }), 402);
+  return html(renderNotFoundPage({ user, customer }), status === 404 ? 404 : status);
+}
+
+function isRead(method) {
+  return method === "GET" || method === "HEAD";
+}
+
+function isOwnerPath(pathname) {
+  return (
+    pathname === "/" ||
+    pathname === "/unpaid" ||
+    pathname === "/logout" ||
+    pathname.startsWith("/estimates") ||
+    pathname.startsWith("/invoices") ||
+    pathname.startsWith("/settings") ||
+    pathname.startsWith("/billing") ||
+    pathname.startsWith("/api/")
+  );
+}
+
+function robotsTxt() {
+  return `User-agent: *
+Allow: /
+Allow: /welcome
+Allow: /pricing
+Allow: /help
+Allow: /signup
+Allow: /login
+Allow: /terms
+Allow: /privacy
+Disallow: /e/
+Disallow: /i/
+Disallow: /settings
+Disallow: /estimates
+Disallow: /invoices
+Disallow: /unpaid
+Disallow: /billing
+Disallow: /api/
+Disallow: /designs
+Disallow: /forgot
+Disallow: /reset
+Sitemap: ${canonicalBaseUrl()}/sitemap.xml
+`;
+}
+
+function sitemapXml() {
+  const base = canonicalBaseUrl();
+  const pages = ["/", "/welcome", "/pricing", "/help", "/signup", "/login", "/terms", "/privacy"];
+  const urls = pages
+    .map((path) => `  <url><loc>${base}${path === "/" ? "/" : path}</loc></url>`)
+    .join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls}
+</urlset>
+`;
+}
+
+function signupSourceFrom(request, url, body = {}) {
+  const referer = request.headers.get("referer") || "";
+  let referrerHost = body.referrer_host || "";
+  if (!referrerHost && referer) {
+    try {
+      referrerHost = new URL(referer).hostname;
+    } catch {
+      referrerHost = "";
+    }
+  }
+  return {
+    utm_source: body.utm_source || url.searchParams.get("utm_source") || "",
+    utm_medium: body.utm_medium || url.searchParams.get("utm_medium") || "",
+    utm_campaign: body.utm_campaign || url.searchParams.get("utm_campaign") || "",
+    referrer_host: referrerHost,
+  };
+}
+
+function customerHtml(body, status = 200) {
+  return html(body, status, { "x-robots-tag": "noindex, nofollow" });
+}
+
+export async function handleRequest(request) {
+  const url = new URL(request.url);
+  const pathname = url.pathname;
+  const rawMethod = request.method || "GET";
+  const method = rawMethod === "HEAD" ? "GET" : rawMethod;
+
+  try {
+    const staticFile = isRead(rawMethod) ? serveStatic(pathname) : null;
+    if (staticFile) return applyHeaders(staticFile, request);
+
+    if (method === "GET" && pathname === "/health") {
+      return applyHeaders(json({ ok: true }), request);
+    }
+    if (method === "GET" && pathname === "/robots.txt") {
+      return applyHeaders(new Response(robotsTxt(), { headers: { "content-type": "text/plain; charset=utf-8" } }), request);
+    }
+    if (method === "GET" && pathname === "/sitemap.xml") {
+      return applyHeaders(new Response(sitemapXml(), { headers: { "content-type": "application/xml; charset=utf-8" } }), request);
+    }
+
+    if (pathname === "/api/stripe/webhook" && rawMethod === "POST") {
+      if (!webhookConfigured()) return applyHeaders(json({ error: "Webhook is not connected." }, 503), request);
+      const raw = await readRawBody(request);
+      try {
+        const event = constructWebhookEvent(raw, request.headers.get("stripe-signature") || "");
+        const applied = await applyStripeEvent(event);
+        if (!applied.ok) return applyHeaders(json({ error: "Webhook could not be applied." }, 500), request);
+        return applyHeaders(json({ received: true }), request);
+      } catch (err) {
+        if (err?.statusCode === 500) return applyHeaders(json({ error: "Webhook could not be applied." }, 500), request);
+        return applyHeaders(json({ error: "Invalid webhook signature." }, 400), request);
+      }
+    }
+
+    const sessionToken = readSessionToken(request);
+    const user = sessionToken ? await getUserBySessionToken(sessionToken) : null;
+    const baseUrl = shareBaseUrl();
+    const billingReady = billingConfigured();
+
+    if (method !== "GET" && method !== "HEAD") assertSafeWrite(request);
+
+    const pubEstMatch = pathname.match(/^\/e\/([A-Za-z0-9_-]{16,64})(?:\/(approve|request-changes|decline|accepted)(?:\/(\d+))?)?$/);
+    if (pubEstMatch) {
+      const [, token, action, recordId] = pubEstMatch;
+      if (method === "GET" && !action) {
+        const doc = await getPublicEstimateByToken(token);
+        if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+        return applyHeaders(customerHtml(renderPublicEstimatePage({ doc })), request);
+      }
+      if (method === "GET" && action === "accepted") {
+        const found = await getPublicApprovalRecord(token, recordId || null);
+        if (!found) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+        return applyHeaders(
+          customerHtml(renderAcceptedVersionPage({ estimate: null, record: found.record, records: found.records, customerDoc: found.doc })),
+          request,
+        );
+      }
+      if (method === "POST" && action === "approve") {
+        const body = await readBody(request);
+        try {
+          const doc = await approveEstimateByToken(token, body.approver_name || "", body.content_version || "");
+          if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+          if (wantsJson(request)) return applyHeaders(json({ estimate: doc }), request);
+          return applyHeaders(customerHtml(renderPublicEstimatePage({ doc, message: "Estimate approved. Thank you!" })), request);
+        } catch (err) {
+          const doc = await getPublicEstimateByToken(token);
+          if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+          if (wantsJson(request)) return applyHeaders(json({ error: err.message }, err.statusCode || 400), request);
+          return applyHeaders(customerHtml(renderPublicEstimatePage({ doc, error: err.message }), err.statusCode || 400), request);
+        }
+      }
+      if (method === "POST" && action === "request-changes") {
+        const body = await readBody(request);
+        try {
+          const doc = await requestChangesByToken(token, body.note || "");
+          if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+          if (wantsJson(request)) return applyHeaders(json({ estimate: doc }), request);
+          return applyHeaders(customerHtml(renderPublicEstimatePage({ doc, message: "Your change request has been saved." })), request);
+        } catch (err) {
+          const doc = await getPublicEstimateByToken(token);
+          if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+          if (wantsJson(request)) return applyHeaders(json({ error: err.message }, 400), request);
+          return applyHeaders(customerHtml(renderPublicEstimatePage({ doc, error: err.message }), 400), request);
+        }
+      }
+      if (method === "POST" && action === "decline") {
+        const body = await readBody(request);
+        try {
+          const doc = await declineEstimateByToken(token, body.note || "");
+          if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+          if (wantsJson(request)) return applyHeaders(json({ estimate: doc }), request);
+          return applyHeaders(customerHtml(renderPublicEstimatePage({ doc, message: "This estimate was declined." })), request);
+        } catch (err) {
+          const doc = await getPublicEstimateByToken(token);
+          if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+          if (wantsJson(request)) return applyHeaders(json({ error: err.message }, err.statusCode || 400), request);
+          return applyHeaders(customerHtml(renderPublicEstimatePage({ doc, error: err.message }), err.statusCode || 400), request);
+        }
+      }
+    }
+
+    const pubInvMatch = pathname.match(/^\/i\/([A-Za-z0-9_-]{16,64})$/);
+    if (pubInvMatch && method === "GET") {
+      const doc = await getPublicInvoiceByToken(pubInvMatch[1]);
+      if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+      return applyHeaders(customerHtml(renderPublicInvoicePage({ doc })), request);
+    }
+
+    if (method === "GET" && (pathname === "/" && !user)) {
+      return applyHeaders(html(renderLandingPage({ user, billingReady })), request);
+    }
+    if (method === "GET" && pathname === "/welcome") {
+      return applyHeaders(html(renderLandingPage({ user, billingReady })), request);
+    }
+    if (method === "GET" && pathname === "/help") {
+      return applyHeaders(html(renderHelpPage({ user })), request);
+    }
+    if (method === "GET" && pathname === "/pricing") {
+      const notice =
+        url.searchParams.get("billing") === "cancel"
+          ? "Checkout was canceled. You can keep using the free plan."
+          : url.searchParams.get("checkout") === "unavailable"
+            ? "Checkout is not connected yet."
+            : "";
+      return applyHeaders(html(renderPricingPage({ user, billingReady, notice })), request);
+    }
+    if (method === "GET" && pathname === "/terms") {
+      return applyHeaders(html(renderTermsPage({ user })), request);
+    }
+    if (method === "GET" && pathname === "/privacy") {
+      return applyHeaders(html(renderPrivacyPage({ user })), request);
+    }
+    if (method === "GET" && pathname === "/designs") {
+      return applyHeaders(html(renderDesignGallery()), request);
+    }
+    const designMatch = pathname.match(/^\/designs\/([1-9]|10)$/);
+    if (method === "GET" && designMatch) {
+      const page = renderDesignVersion(Number(designMatch[1]));
+      return applyHeaders(html(page), request);
+    }
+
+    if (pathname === "/signup") {
+      if (method === "GET") {
+        if (user) return applyHeaders(redirect("/"), request);
+        return applyHeaders(html(renderAuthPage({ mode: "signup", values: signupSourceFrom(request, url) })), request);
+      }
+      if (method === "POST") {
+        const body = await readBody(request);
+        try {
+          const created = await createUser({
+            email: body.email,
+            password: body.password,
+            businessName: body.business_name,
+            source: signupSourceFrom(request, url, body),
+          });
+          const notice = "If this email can be used, the account is ready. Log in to continue.";
+          if (wantsJson(request)) return applyHeaders(json({ ok: true, notice }), request);
+          if (created.created && created.recoveryCode) {
+            return applyHeaders(
+              html(renderAuthPage({ mode: "recovery-done", recoveryCode: created.recoveryCode, notice: "Account created. Save this recovery code, then log in." })),
+              request,
+            );
+          }
+          return applyHeaders(redirect("/login?notice=signup"), request);
+        } catch (err) {
+          if (wantsJson(request)) return applyHeaders(json({ error: err.message }, 400), request);
+          return applyHeaders(
+            html(renderAuthPage({ mode: "signup", error: err.message, values: { email: body.email, business_name: body.business_name, ...signupSourceFrom(request, url, body) } }), 400),
+            request,
+          );
+        }
+      }
+    }
+
+    if (pathname === "/login") {
+      if (method === "GET") {
+        if (user) return applyHeaders(redirect("/"), request);
+        const notice =
+          url.searchParams.get("notice") === "signup"
+            ? "If this email can be used, the account is ready. Log in to continue."
+            : "";
+        return applyHeaders(html(renderAuthPage({ mode: "login", notice })), request);
+      }
+      if (method === "POST") {
+        const body = await readBody(request);
+        const email = typeof body.email === "string" ? body.email : "";
+        const ipKey = clientKey(request, email);
+        const delayKey = emailDelayKey(email);
+        const authed = await authenticateUser(body.email, body.password);
+        if (!authed) {
+          const emailFail = delayKey ? await recordLoginFailure(delayKey, { lock: false }) : { failCount: 0, locked: false };
+          const ipFail = ipKey ? await recordLoginFailure(ipKey, { lock: true }) : { failCount: 0, locked: false };
+          const failCount = Math.max(emailFail.failCount || 0, ipFail.failCount || 0);
+          await sleep(loginDelayMs(failCount, Boolean(ipFail.locked)));
+          const blocked = Boolean(ipFail.locked);
+          const message = blocked
+            ? "Too many tries from this network. Wait 15 minutes and try again."
+            : "Email or password did not match.";
+          const status = blocked ? 429 : 401;
+          if (wantsJson(request)) return applyHeaders(json({ error: message }, status), request);
+          return applyHeaders(html(renderAuthPage({ mode: "login", error: message, values: { email } }), status), request);
+        }
+        if (delayKey) await clearLoginFailures(delayKey);
+        if (ipKey) await clearLoginFailures(ipKey);
+        const sess = await createSession(authed.id);
+        const headers = { "set-cookie": sessionCookie(sess.token, request) };
+        if (wantsJson(request)) return applyHeaders(json({ user: authed }, 200, headers), request);
+        return applyHeaders(redirect("/", headers), request);
+      }
+    }
+
+    if (pathname === "/forgot") {
+      if (method === "GET") return applyHeaders(html(renderAuthPage({ mode: "forgot" })), request);
+      if (method === "POST") {
+        const body = await readBody(request);
+        const ipKey = clientKey(request, body.email);
+        const delayKey = emailDelayKey(body.email);
+        try {
+          const recovered = await consumeRecoveryCode(body.email, body.recovery_code, body.password);
+          if (delayKey) await clearLoginFailures(delayKey);
+          if (ipKey) await clearLoginFailures(`recover:${ipKey}`);
+          return applyHeaders(
+            html(renderAuthPage({ mode: "recovery-done", recoveryCode: recovered.recoveryCode, notice: "Password updated. Save this new recovery code, then log in." })),
+            request,
+          );
+        } catch (err) {
+          const emailFail = delayKey ? await recordLoginFailure(`recover:${delayKey}`, { lock: false }) : { failCount: 0 };
+          const ipFail = ipKey ? await recordLoginFailure(`recover:${ipKey}`, { lock: true }) : { failCount: 0, locked: false };
+          await sleep(loginDelayMs(Math.max(emailFail.failCount || 0, ipFail.failCount || 0), Boolean(ipFail.locked)));
+          const message = ipFail.locked
+            ? "Too many tries from this network. Wait 15 minutes and try again."
+            : "Email or recovery code did not match.";
+          return applyHeaders(
+            html(renderAuthPage({ mode: "forgot", error: message, values: { email: body.email } }), ipFail.locked ? 429 : 400),
+            request,
+          );
+        }
+      }
+    }
+
+    if (pathname === "/reset") {
+      if (method === "GET") {
+        if (!isDevResetVisible() && !url.searchParams.get("token")) {
+          return applyHeaders(html(renderAuthPage({ mode: "forgot" })), request);
+        }
+        return applyHeaders(html(renderAuthPage({ mode: "reset", values: { token: url.searchParams.get("token") || "" } })), request);
+      }
+      if (method === "POST") {
+        const body = await readBody(request);
+        try {
+          await consumePasswordReset(body.token, body.password);
+          return applyHeaders(redirect("/login"), request);
+        } catch (err) {
+          return applyHeaders(html(renderAuthPage({ mode: "reset", error: err.message, values: { token: body.token } }), 400), request);
+        }
+      }
+    }
+
+    if (pathname === "/logout" && method === "POST") {
+      if (sessionToken) await deleteSession(sessionToken);
+      return applyHeaders(redirect("/login", { "set-cookie": sessionCookie("", request, 0) }), request);
+    }
+
+    if (pathname.startsWith("/e/") || pathname.startsWith("/i/")) {
+      return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+    }
+
+    if (pathname === "/api/admin/signup-sources.csv" && method === "GET") {
+      const expected = (process.env.KOVAQUOTE_ADMIN_EXPORT_TOKEN || "").trim();
+      const provided = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
+      if (!expected || provided !== expected) return applyHeaders(json({ error: "Not found." }, 404), request);
+      const rows = await signupSourceCounts();
+      const header = ["utm_source", "utm_medium", "utm_campaign", "referrer_host", "signups", "free", "monthly", "yearly"];
+      const lines = [header.join(",")];
+      for (const row of rows) {
+        lines.push(header.map((key) => csvCell(row[key])).join(","));
+      }
+      return applyHeaders(
+        new Response(lines.join("\r\n") + "\r\n", {
+          headers: {
+            "content-type": "text/csv; charset=utf-8",
+            "content-disposition": 'attachment; filename="kovaquote-signup-sources.csv"',
+            "cache-control": "no-store",
+          },
+        }),
+        request,
+      );
+    }
+
+    if (!user) {
+      if (pathname.startsWith("/api/")) return applyHeaders(json({ error: "Authentication required." }, 401), request);
+      if (isOwnerPath(pathname)) return applyHeaders(redirect("/login"), request);
+      return applyHeaders(html(renderNotFoundPage({}), 404), request);
+    }
+
+    if (pathname === "/billing/checkout" && method === "POST") {
+      const body = await readBody(request);
+      try {
+        const session = await createCheckoutSession({ user, plan: body.plan, request });
+        return applyHeaders(redirect(session.url), request);
+      } catch (err) {
+        if (err.code === "CHECKOUT_UNAVAILABLE" || !billingReady) {
+          return applyHeaders(html(renderPricingPage({ user, billingReady: false, notice: "Checkout is not connected yet." })), request);
+        }
+        return applyHeaders(html(renderPricingPage({ user, billingReady, notice: err.message }), err.statusCode || 400), request);
+      }
+    }
+    if (pathname === "/billing/portal" && method === "POST") {
+      try {
+        const session = await createPortalSession({ user, request });
+        return applyHeaders(redirect(session.url), request);
+      } catch {
+        const savedItems = await listSavedItems(user.id);
+        return applyHeaders(html(renderSettingsPage({ user, savedItems, billingReady, error: "Checkout is not connected yet." })), request);
+      }
+    }
+
+    if (method === "GET" && pathname === "/") {
+      const filter = ["all", "estimates", "invoices"].includes(url.searchParams.get("filter"))
+        ? url.searchParams.get("filter")
+        : "all";
+      const records = await listWorkspaceRecords(user.id);
+      const usage = await getPlanUsage(user);
+      return applyHeaders(html(renderHomePage({ user, records, filter, usage })), request);
+    }
+
+    if (method === "GET" && pathname === "/unpaid") {
+      const invoices = await listUnpaidInvoices(user.id);
+      return applyHeaders(html(renderUnpaidInvoicesPage({ user, invoices, baseUrl })), request);
+    }
+
+    if (method === "GET" && pathname === "/api/unpaid") {
+      const invoices = await listUnpaidInvoices(user.id);
+      return applyHeaders(json({ invoices }), request);
+    }
+
+    if (method === "GET" && pathname === "/api/export.csv") {
+      const records = await listWorkspaceRecords(user.id);
+      return applyHeaders(
+        new Response(buildCsvExport(records), {
+          status: 200,
+          headers: {
+            "content-type": "text/csv; charset=utf-8",
+            "content-disposition": 'attachment; filename="kovaquote-export.csv"',
+            "cache-control": "no-store",
+          },
+        }),
+        request,
+      );
+    }
+
+    if (pathname === "/api/estimates" && method === "POST") {
+      const body = await readBody(request);
+      try {
+        const est = await createEstimate(user, body);
+        return applyHeaders(json({ estimate: est }, 201), request);
+      } catch (err) {
+        return applyHeaders(json({ error: err.message, code: err.code || undefined }, err.statusCode || 400), request);
+      }
+    }
+
+    const apiEstMatch = pathname.match(/^\/api\/estimates\/(\d+)(?:\/(mark-sent|convert))?$/);
+    if (apiEstMatch) {
+      const estId = Number(apiEstMatch[1]);
+      const sub = apiEstMatch[2];
+      if (!sub && method === "GET") {
+        const est = await getEstimateForOwner(user.id, estId);
+        if (!est) return applyHeaders(json({ error: "Not found." }, 404), request);
+        return applyHeaders(json({ estimate: est }), request);
+      }
+      if (!sub && method === "PATCH") {
+        const body = await readBody(request);
+        try {
+          const est = await updateEstimate(user.id, estId, body);
+          if (!est) return applyHeaders(json({ error: "Not found." }, 404), request);
+          return applyHeaders(json({ estimate: est }), request);
+        } catch (err) {
+          return applyHeaders(json({ error: err.message }, err.statusCode || 400), request);
+        }
+      }
+      if (sub === "mark-sent" && method === "POST") {
+        try {
+          const est = await markEstimateSent(user.id, estId);
+          if (!est) return applyHeaders(json({ error: "Not found." }, 404), request);
+          return applyHeaders(json({ estimate: est }), request);
+        } catch (err) {
+          return applyHeaders(json({ error: err.message }, 400), request);
+        }
+      }
+      if (sub === "convert" && method === "POST") {
+        try {
+          const inv = await convertEstimateToInvoice(user.id, estId);
+          if (!inv) return applyHeaders(json({ error: "Not found." }, 404), request);
+          return applyHeaders(json({ invoice: inv }, 201), request);
+        } catch (err) {
+          return applyHeaders(json({ error: err.message }, 400), request);
+        }
+      }
+    }
+
+    const apiInvMatch = pathname.match(/^\/api\/invoices\/(\d+)(?:\/(mark-paid|mark-unpaid|mark-sent|reminded))?$/);
+    if (apiInvMatch) {
+      const invId = Number(apiInvMatch[1]);
+      const sub = apiInvMatch[2];
+      if (!sub && method === "GET") {
+        const inv = await getInvoiceForOwner(user.id, invId);
+        if (!inv) return applyHeaders(json({ error: "Not found." }, 404), request);
+        return applyHeaders(json({ invoice: inv }), request);
+      }
+      if (sub === "mark-paid" && method === "POST") {
+        const inv = await setInvoiceStatus(user.id, invId, "paid");
+        if (!inv) return applyHeaders(json({ error: "Not found." }, 404), request);
+        return applyHeaders(json({ invoice: inv }), request);
+      }
+      if (sub === "mark-unpaid" && method === "POST") {
+        const inv = await setInvoiceStatus(user.id, invId, "unpaid");
+        if (!inv) return applyHeaders(json({ error: "Not found." }, 404), request);
+        return applyHeaders(json({ invoice: inv }), request);
+      }
+      if (sub === "mark-sent" && method === "POST") {
+        const inv = await markInvoiceSent(user.id, invId);
+        if (!inv) return applyHeaders(json({ error: "Not found." }, 404), request);
+        return applyHeaders(json({ invoice: inv }), request);
+      }
+      if (sub === "reminded" && method === "POST") {
+        try {
+          const inv = await markInvoiceReminded(user.id, invId);
+          if (!inv) return applyHeaders(json({ error: "Not found." }, 404), request);
+          return applyHeaders(json({ invoice: inv }), request);
+        } catch (err) {
+          return applyHeaders(json({ error: err.message }, err.statusCode || 400), request);
+        }
+      }
+    }
+
+    if (method === "GET" && pathname === "/estimates/new") {
+      const usage = await getPlanUsage(user);
+      if (usage.atLimit) return applyHeaders(html(renderLimitPage({ user, usage, billingReady }), 402), request);
+      const savedItems = await listSavedItems(user.id);
+      return applyHeaders(html(renderEstimateBuilderPage({ user, estimate: null, savedItems, usage })), request);
+    }
+
+    if (method === "POST" && pathname === "/estimates/save") {
+      const body = await readBody(request);
+      try {
+        const est = await createEstimate(user, {
+          customer_name: body.customer_name,
+          customer_contact: body.customer_contact,
+          job_title: body.job_title,
+          not_included: body.not_included,
+          valid_until: body.valid_until,
+          tax_percent: body.tax_percent,
+          deposit: body.deposit,
+          items: extractFormItems(body),
+        });
+        return applyHeaders(redirect(`/estimates/${est.id}`), request);
+      } catch (err) {
+        if (err.statusCode === 402) {
+          const usage = await getPlanUsage(user);
+          return applyHeaders(html(renderLimitPage({ user, usage, billingReady }), 402), request);
+        }
+        const savedItems = await listSavedItems(user.id);
+        return applyHeaders(
+          html(
+            renderEstimateBuilderPage({
+              user,
+              estimate: null,
+              savedItems,
+              error: err.message,
+              submitted: submittedFormValues(body),
+            }),
+            400,
+          ),
+          request,
+        );
+      }
+    }
+
+    const estRoute = pathname.match(/^\/estimates\/(\d+)(?:\/(edit|save|convert|send|accepted)(?:\/(\d+))?)?$/);
+    if (estRoute) {
+      const estId = Number(estRoute[1]);
+      const sub = estRoute[2];
+      const recordId = estRoute[3];
+      if (!sub && method === "GET") {
+        const est = await getEstimateForOwner(user.id, estId);
+        if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        return applyHeaders(html(renderEstimatePreviewPage({ user, estimate: est, baseUrl })), request);
+      }
+      if (sub === "accepted" && method === "GET") {
+        const found = await getApprovalRecordForOwner(user.id, estId, recordId || null);
+        if (!found) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        return applyHeaders(
+          html(renderAcceptedVersionPage({ user, estimate: found.estimate, record: found.record, records: found.records })),
+          request,
+        );
+      }
+      if (sub === "edit" && method === "GET") {
+        const est = await getEstimateForOwner(user.id, estId);
+        if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        const savedItems = await listSavedItems(user.id);
+        return applyHeaders(html(renderEstimateBuilderPage({ user, estimate: est, savedItems })), request);
+      }
+      if (sub === "save" && method === "POST") {
+        const body = await readBody(request);
+        try {
+          const est = await updateEstimate(user.id, estId, {
+            customer_name: body.customer_name,
+            customer_contact: body.customer_contact,
+            job_title: body.job_title,
+            not_included: body.not_included,
+            valid_until: body.valid_until,
+            tax_percent: body.tax_percent,
+            deposit: body.deposit,
+            items: extractFormItems(body),
+          });
+          if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(redirect(`/estimates/${est.id}`), request);
+        } catch (err) {
+          const est = await getEstimateForOwner(user.id, estId);
+          const savedItems = await listSavedItems(user.id);
+          return applyHeaders(
+            html(renderEstimateBuilderPage({ user, estimate: est, savedItems, error: err.message, submitted: submittedFormValues(body) }), 400),
+            request,
+          );
+        }
+      }
+      if (sub === "send" && method === "POST") {
+        try {
+          const est = await markEstimateSent(user.id, estId);
+          if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(redirect(`/estimates/${est.id}`), request);
+        } catch (err) {
+          const est = await getEstimateForOwner(user.id, estId);
+          if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(html(renderEstimatePreviewPage({ user, estimate: est, baseUrl, error: err.message }), 400), request);
+        }
+      }
+      if (sub === "convert" && method === "POST") {
+        try {
+          const inv = await convertEstimateToInvoice(user.id, estId);
+          if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(redirect(`/invoices/${inv.id}`), request);
+        } catch (err) {
+          const est = await getEstimateForOwner(user.id, estId);
+          if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(html(renderEstimatePreviewPage({ user, estimate: est, baseUrl, error: err.message }), 400), request);
+        }
+      }
+    }
+
+    const invRoute = pathname.match(/^\/invoices\/(\d+)(?:\/(mark-paid|mark-unpaid|reminded|send))?$/);
+    if (invRoute) {
+      const invId = Number(invRoute[1]);
+      const sub = invRoute[2];
+      if (!sub && method === "GET") {
+        const inv = await getInvoiceForOwner(user.id, invId);
+        if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        return applyHeaders(html(renderInvoicePage({ user, invoice: inv, baseUrl })), request);
+      }
+      if (sub === "mark-paid" && method === "POST") {
+        const inv = await setInvoiceStatus(user.id, invId, "paid");
+        if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        return applyHeaders(redirect(`/invoices/${inv.id}`), request);
+      }
+      if (sub === "mark-unpaid" && method === "POST") {
+        const inv = await setInvoiceStatus(user.id, invId, "unpaid");
+        if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        return applyHeaders(redirect(`/invoices/${inv.id}`), request);
+      }
+      if (sub === "send" && method === "POST") {
+        const inv = await markInvoiceSent(user.id, invId);
+        if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        return applyHeaders(redirect(`/invoices/${inv.id}`), request);
+      }
+      if (sub === "reminded" && method === "POST") {
+        try {
+          const inv = await markInvoiceReminded(user.id, invId);
+          if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(redirect("/unpaid"), request);
+        } catch (err) {
+          return applyHeaders(html(renderNotFoundPage({ user }), err.statusCode || 400), request);
+        }
+      }
+    }
+
+    if (pathname === "/settings") {
+      if (method === "GET") {
+        const savedItems = await listSavedItems(user.id);
+        const billingNotice = url.searchParams.get("billing") === "success" ? "If payment completed, the plan updates in a moment." : "";
+        return applyHeaders(html(renderSettingsPage({ user, savedItems, billingReady, message: billingNotice })), request);
+      }
+      if (method === "POST") {
+        const body = await readBody(request);
+        try {
+          const payKeys = ["pay_venmo", "pay_cashapp", "pay_paypal", "pay_zelle", "pay_links"];
+          const updated = await updateUserSettings(user.id, {
+            businessName: body.business_name,
+            paymentInstructions: body.payment_instructions,
+            timezone: body.timezone,
+            paymentMethods: payKeys.some((key) => Object.prototype.hasOwnProperty.call(body, key))
+              ? {
+                  pay_venmo: body.pay_venmo,
+                  pay_cashapp: body.pay_cashapp,
+                  pay_paypal: body.pay_paypal,
+                  pay_zelle: body.pay_zelle,
+                  pay_links: body.pay_links,
+                }
+              : undefined,
+          });
+          const savedItems = await listSavedItems(user.id);
+          return applyHeaders(html(renderSettingsPage({ user: updated, savedItems, billingReady, message: "Settings saved." })), request);
+        } catch (err) {
+          const savedItems = await listSavedItems(user.id);
+          return applyHeaders(html(renderSettingsPage({ user, savedItems, billingReady, error: err.message }), 400), request);
+        }
+      }
+    }
+
+    if (pathname === "/settings/recovery-code" && method === "POST") {
+      const recoveryCode = await regenerateRecoveryCode(user.id);
+      const savedItems = await listSavedItems(user.id);
+      return applyHeaders(
+        html(renderSettingsPage({ user, savedItems, billingReady, recoveryCode, message: "A new recovery code is ready. Save it now." })),
+        request,
+      );
+    }
+
+    if (pathname === "/settings/password" && method === "POST") {
+      const body = await readBody(request);
+      try {
+        await changePassword(user.id, body.current_password, body.new_password);
+        return applyHeaders(redirect("/login", { "set-cookie": sessionCookie("", request, 0) }), request);
+      } catch (err) {
+        const savedItems = await listSavedItems(user.id);
+        return applyHeaders(html(renderSettingsPage({ user, savedItems, billingReady, error: err.message }), 400), request);
+      }
+    }
+
+    if (pathname === "/settings/saved-items" && method === "POST") {
+      const body = await readBody(request);
+      try {
+        await createSavedItem(user.id, body);
+        return applyHeaders(redirect("/settings"), request);
+      } catch (err) {
+        const savedItems = await listSavedItems(user.id);
+        return applyHeaders(html(renderSettingsPage({ user, savedItems, billingReady, error: err.message }), 400), request);
+      }
+    }
+
+    const delSavedMatch = pathname.match(/^\/settings\/saved-items\/(\d+)\/delete$/);
+    if (delSavedMatch && method === "POST") {
+      await deleteSavedItem(user.id, Number(delSavedMatch[1]));
+      return applyHeaders(redirect("/settings"), request);
+    }
+
+    return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+  } catch (err) {
+    const status = err.statusCode || 500;
+    const message = status === 500 ? "Something went wrong." : err.message;
+    if (pathname.startsWith("/api/") || wantsJson(request)) {
+      return applyHeaders(json({ error: message }, status), request);
+    }
+    if (status === 400 || status === 403 || status === 413) {
+      return applyHeaders(html(renderNotFoundPage({ customer: pathname.startsWith("/e/") || pathname.startsWith("/i/") }), status), request);
+    }
+    return applyHeaders(html(renderNotFoundPage({}), 500), request);
+  }
+}

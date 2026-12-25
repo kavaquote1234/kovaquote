@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" role="img" aria-label="KovaQuote">
+  <g transform="translate(48 0)">
+    <rect width="64" height="64" rx="16" fill="#102820"/>
+    <path d="M18 14h18.5L46 23.5V50a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V18a4 4 0 0 1 4-4z" fill="#f6efe4"/>
+    <path d="M36.5 14v8.2c0 1.5 1.2 2.8 2.8 2.8H46" fill="#e4d2b8"/>
+    <path d="M23 27.5h7.2L26.4 34H33l-8.4 12.5" fill="none" stroke="#c46b1e" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M35.5 31.5h8.5M35.5 38h6" fill="none" stroke="#1b4336" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
+  <text x="80" y="100" text-anchor="middle" font-family="Manrope, Arial, sans-serif" font-size="22" font-weight="800" fill="#102820">KovaQuote</text>
+</svg>

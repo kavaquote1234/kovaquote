@@ -1,0 +1,1065 @@
+import {
+  APP_NAME,
+  FREE_ESTIMATE_LIMIT,
+  FREE_PLAN_SHORT,
+  FREE_PLAN_TRY,
+  PRICING_OFFER,
+  PLAN_MONTHLY_PERIOD,
+  PLAN_MONTHLY_PRICE,
+  PLAN_YEARLY_PERIOD,
+  PLAN_YEARLY_PRICE,
+  monthlyPriceLabel,
+  yearlyPriceLabel,
+} from "../lib/config.js";
+import { BUSINESS_TIME_ZONES, estimateApprovalOpen, expiryTimeZone, normalizeTimeZone, validUntilHasPassed, validUntilZoneNote } from "../lib/dates.js";
+import { formatCents, formatCentsPlain, formatQuantityLabel, formatTaxPercent } from "../lib/money.js";
+import { hasPaymentMethods, parsePaymentMethods, paymentMethodsFromUser, payLinksText } from "../lib/payments.js";
+import { invoiceBalanceCents } from "../lib/store.js";
+import { escapeHtml } from "../lib/security.js";
+import {
+  approvalRecordLine,
+  brandLockup,
+  buildSmsHref,
+  followUpSmsBody,
+  formatShortDate,
+  formatValidUntil,
+  icon,
+  invoiceReminderSmsBody,
+  invoiceSentAgoLabel,
+  layout,
+  marketingFooter,
+  marketingShell,
+  publicLayout,
+  sentAgoLabel,
+  STATUS_LABELS,
+  statusPill,
+  validUntilField,
+} from "./html.js";
+
+function upgradeControls({ user, billingReady, plan }) {
+  if (!billingReady) return `<p class="price-checkout-note">Checkout is not connected yet.</p>`;
+  if (!user) return `<a class="btn btn-primary btn-full" href="/login">Log in to upgrade</a>`;
+  if (user.plan === plan) return `<p class="price-checkout-note">This is your current plan.</p>`;
+  return `<form method="POST" action="/billing/checkout"><input type="hidden" name="plan" value="${plan}"><button class="btn btn-primary btn-full" type="submit">Upgrade to ${plan === "yearly" ? "Yearly" : "Monthly"}</button></form>`;
+}
+
+function pricingCards({ ctaHref, user = null, billingReady = false }) {
+  return `<div class="price-grid">
+    <article class="price-card price-card-free">
+      <div class="price-kicker">Free</div>
+      <div class="price-amount"><span>$0</span></div>
+      <p>${FREE_PLAN_SHORT}. Try the full flow before you pay.</p>
+      <a class="btn btn-primary btn-full" href="${ctaHref}">Start free</a>
+    </article>
+    <article class="price-card">
+      <div class="price-kicker">Monthly</div>
+      <div class="price-amount"><span>${PLAN_MONTHLY_PRICE}</span><small>${PLAN_MONTHLY_PERIOD}</small></div>
+      <p>Unlimited estimates and invoices. Subscription for using KovaQuote. Billed monthly.</p>
+      ${upgradeControls({ user, billingReady, plan: "monthly" })}
+    </article>
+    <article class="price-card">
+      <div class="price-kicker">Yearly</div>
+      <div class="price-amount"><span>${PLAN_YEARLY_PRICE}</span><small>${PLAN_YEARLY_PERIOD}</small></div>
+      <p>Same unlimited workspace. Subscription for using KovaQuote. Billed yearly.</p>
+      ${upgradeControls({ user, billingReady, plan: "yearly" })}
+    </article>
+  </div>`;
+}
+
+function productShot({ src, alt, caption }) {
+  return `<figure class="product-shot">
+    <img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" width="390" height="844" loading="lazy">
+    ${caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ""}
+  </figure>`;
+}
+
+function landingEstimateMock() {
+  return `<figure class="phone-mock" aria-label="A KovaQuote estimate on a phone">
+    <div class="phone-screen">
+      <div class="doc-kicker">KovaQuote · Sample Service Co</div>
+      <div class="doc-meta">Estimate #1042 · Sent</div>
+      <h2>Service visit</h2>
+      <p>Prepared for Jordan Hale</p>
+      <div class="doc-line"><div><div class="doc-line-desc">Service visit</div><div class="doc-line-sub num">2 hr × $90.00</div></div><div class="doc-line-amount num">$180.00</div></div>
+      <div class="doc-totals"><div class="doc-grand"><span>Total</span><strong class="num">$180.00</strong></div></div>
+      <p class="phone-mock-note">The customer approves from this page. No account is needed.</p>
+    </div>
+    <figcaption>A KovaQuote estimate, ready to approve.</figcaption>
+  </figure>`;
+}
+
+export function renderLandingPage({ user, billingReady = false }) {
+  const ctaHref = user ? "/" : "/signup";
+  const ctaLabel = user ? "Open workspace" : "Start free";
+  const body = `
+  <div class="mkt-nav-wrap">
+    <header class="mkt-nav">
+      <a href="/welcome" class="brand-mark">${brandLockup()}</a>
+      <nav class="mkt-nav-links" aria-label="Main">
+        <a href="/help">Help</a>
+        <a href="/pricing">Pricing</a>
+        <a class="mkt-login" href="${user ? "/" : "/login"}">${user ? "Workspace" : "Log in"}</a>
+        <a class="btn btn-primary btn-sm" href="${ctaHref}">${ctaLabel}</a>
+      </nav>
+    </header>
+  </div>
+
+  <section class="mkt-hero">
+    <div class="mkt-inner hero-grid">
+      <div class="hero-copy">
+        <div class="eyebrow">For solo and small service businesses</div>
+        <h1>Estimates and invoices.<br><em>Nothing else.</em></h1>
+        <p class="mkt-hero-sub">Write an estimate, send the link, and let the customer approve with no account. One tap turns it into an invoice. Your customer pays you directly. You mark the invoice paid.</p>
+        <div class="mkt-hero-actions">
+          <a href="${ctaHref}" class="btn btn-primary">${ctaLabel}</a>
+          <a href="/pricing" class="text-link-btn">See pricing</a>
+        </div>
+        <p class="hero-free-note">${PRICING_OFFER}</p>
+      </div>
+      <div class="hero-visuals">
+        ${productShot({
+          src: "/screens/estimate.png",
+          alt: "KovaQuote estimate screen on a phone",
+          caption: "A real estimate screen, ready to send.",
+        })}
+        ${landingEstimateMock()}
+      </div>
+    </div>
+  </section>
+
+  <section id="flow" class="mkt-band">
+    <div class="mkt-inner">
+      <h2>Three steps.</h2>
+      <ol class="mkt-steps mkt-steps-simple">
+        <li><strong>Write the estimate.</strong> Add the customer, the work, and the price.</li>
+        <li><strong>Send the link.</strong> Your customer approves, asks for changes, or declines. No account.</li>
+        <li><strong>Invoice and mark paid.</strong> The invoice shows how they can pay you. You mark it paid when the money arrives.</li>
+      </ol>
+      <p class="mkt-section-sub">For cleaners, landscapers, handymen, painters, photographers, tutors, repair shops, and other service businesses. KovaQuote does not process customer payments.</p>
+    </div>
+  </section>
+
+  <section class="mkt-band mkt-band-soft">
+    <div class="mkt-inner">
+      <h2>The screens you actually use.</h2>
+      <p class="mkt-section-sub">Write the estimate, send the customer link, approve with no account, then invoice and mark paid.</p>
+      <div class="shot-grid">
+        ${productShot({ src: "/screens/estimate.png", alt: "Owner estimate preview in KovaQuote" })}
+        ${productShot({ src: "/screens/approval.png", alt: "Customer estimate approval page in KovaQuote" })}
+        ${productShot({ src: "/screens/invoice.png", alt: "Customer invoice page in KovaQuote" })}
+      </div>
+    </div>
+  </section>
+
+  <section class="mkt-band">
+    <div class="mkt-inner">
+      <h2>Start free. Upgrade when you need more estimates.</h2>
+      <p class="mkt-section-sub">${PRICING_OFFER}</p>
+      ${pricingCards({ ctaHref, user, billingReady })}
+    </div>
+  </section>
+  ${marketingFooter()}`;
+  return marketingShell({ title: "Estimates and invoices, nothing else", body, canonicalPath: "/welcome" });
+}
+
+export function renderPricingPage({ user, billingReady = false, notice = "" }) {
+  const body = `
+    <div class="page-head">
+      <a href="${user ? "/" : "/welcome"}" class="back-link">${icon("arrowLeft", "icon icon-sm")} Back</a>
+      <h1>Pricing</h1>
+      <p class="page-lead">${PRICING_OFFER}</p>
+    <p class="pay-note">Your customer pays you directly. You mark the invoice paid. KovaQuote does not process customer payments and does not collect cards.</p>
+    ${notice ? `<div class="banner banner-amber">${escapeHtml(notice)}</div>` : ""}
+    </div>
+    ${pricingCards({ ctaHref: user ? "/" : "/signup", user, billingReady })}
+    <section class="card" style="margin-top:22px;">
+      <h2 class="card-title">What you get</h2>
+      <ul class="check-list">
+        <li>Phone-first estimates and 1-tap invoices</li>
+        <li>Share links you send from your own texting app</li>
+        <li>No-login customer approval, change requests, and decline</li>
+        <li>Autosave while you type</li>
+        <li>CSV export and print or save PDF</li>
+        <li>Plain-English help</li>
+      </ul>
+      <p class="page-lead">${billingReady ? "Upgrade with Monthly or Yearly. Customer payments stay between you and your customer." : `Checkout is not connected yet. You can start free now. ${FREE_PLAN_SHORT}. Customer payments stay between you and your customer.`}</p>
+    </section>`;
+  return user
+    ? layout({ title: "Pricing", user, activeNav: "pricing", body, narrow: true })
+    : marketingShell({
+        title: "Pricing",
+        canonicalPath: "/pricing",
+        body: `<div class="mkt-nav-wrap"><header class="mkt-nav"><a href="/welcome" class="brand-mark">${brandLockup()}</a><nav class="mkt-nav-links"><a href="/help">Help</a><a href="/welcome">Home</a><a href="/login">Log in</a><a class="btn btn-primary btn-sm" href="/signup">Start free</a></nav></header></div><main class="main-container narrow">${body}</main>${marketingFooter()}`,
+      });
+}
+
+export function renderHelpPage({ user }) {
+  const body = `
+    <div class="page-head">
+      <h1>Help</h1>
+      <p class="page-lead">${escapeHtml(APP_NAME)} is for writing estimates and invoices for many kinds of solo and small service businesses. Write an estimate, send your customer the link, and they approve with no account. Approved estimates become invoices in one tap, and your list shows what is accepted, unpaid, and paid.</p>
+    </div>
+    <ol class="help-steps">
+      <li><h2>Write the estimate</h2><p>Tap New estimate. Add the customer, the work, quantities, units, and prices. Saved prices live in Settings.</p></li>
+      <li><h2>Send the link</h2><p>Tap Send by text to open your own texting app with the message and link filled in. After it is sent, Follow up by text opens the same app with a short reminder. ${escapeHtml(APP_NAME)} does not send texts or emails for you.</p></li>
+      <li><h2>Customer approves</h2><p>They open the link with no account. They can approve, request changes, decline, or print / save PDF.</p></li>
+      <li><h2>Turn it into an invoice</h2><p>After approval, one tap copies every line onto an invoice. The invoice shows your payment instructions. The default is check, cash, or bank transfer. Optional payment methods from Settings appear only when you fill them in.</p></li>
+      <li><h2>Customer pays you directly</h2><p>Your customer pays you directly. KovaQuote does not process that payment and does not collect a card or bank details.</p></li>
+      <li><h2>Mark it paid</h2><p>When the money arrives, tap Mark paid. An invoice stays unpaid until you mark it. The Unpaid list shows open invoices oldest first. Remind by text opens your own messaging app. ${escapeHtml(APP_NAME)} does not send the text. Paid plans for using KovaQuote are separate from these invoice payments.</p></li>
+    </ol>
+    <section class="card">
+      <h2 class="card-title">Free plan</h2>
+      <p>${FREE_PLAN_SHORT}. Monthly is ${monthlyPriceLabel()}. Yearly is ${yearlyPriceLabel()}. Checkout is not connected yet. If you reach the free limit, the app will say so and point you to Monthly and Yearly.</p>
+    </section>
+    <section class="card">
+      <h2 class="card-title">Forgot your password</h2>
+      <p>KovaQuote does not send email. Use the recovery code shown at signup, or a new code created in Settings while you are signed in. Keep that code somewhere safe. After a reset, a new code is shown once.</p>
+    </section>`;
+  return user
+    ? layout({ title: "Help", user, activeNav: "help", body, narrow: true })
+    : marketingShell({
+        title: "Help",
+        canonicalPath: "/help",
+        body: `<div class="mkt-nav-wrap"><header class="mkt-nav"><a href="/welcome" class="brand-mark">${brandLockup()}</a><nav class="mkt-nav-links"><a href="/pricing">Pricing</a><a href="/login">Log in</a><a class="btn btn-primary btn-sm" href="/signup">Start free</a></nav></header></div><main class="main-container narrow">${body}</main>${marketingFooter()}`,
+      });
+}
+
+export function renderAuthPage({ mode, error, notice, values = {}, resetLink = "", recoveryCode = "" }) {
+  const isSignup = mode === "signup";
+  const isForgot = mode === "forgot";
+  const isReset = mode === "reset";
+  const isRecoveryDone = mode === "recovery-done";
+  const title = isSignup
+    ? "Create account"
+    : isForgot
+      ? "Reset password"
+      : isReset
+        ? "Choose a new password"
+        : isRecoveryDone
+          ? "Save your recovery code"
+          : "Log in";
+  const sourceFields = isSignup
+    ? `<input type="hidden" name="utm_source" value="${escapeHtml(values.utm_source || "")}" data-source-field="utm_source">
+        <input type="hidden" name="utm_medium" value="${escapeHtml(values.utm_medium || "")}" data-source-field="utm_medium">
+        <input type="hidden" name="utm_campaign" value="${escapeHtml(values.utm_campaign || "")}" data-source-field="utm_campaign">
+        <input type="hidden" name="referrer_host" value="${escapeHtml(values.referrer_host || "")}" data-source-field="referrer_host">`
+    : "";
+  const body = `
+    <div class="auth-card card">
+      <h1>${title}</h1>
+      ${isSignup ? `<p class="page-lead">${FREE_PLAN_TRY}.</p>` : ""}
+      ${isForgot ? `<p class="page-lead">KovaQuote does not send email. Enter the recovery code from signup or Settings, then choose a new password.</p>` : ""}
+      ${error ? `<div class="banner banner-red">${escapeHtml(error)}</div>` : ""}
+      ${notice ? `<div class="banner banner-green">${escapeHtml(notice)}</div>` : ""}
+      ${resetLink ? `<div class="banner banner-green">Development reset link: <a href="${escapeHtml(resetLink)}">${escapeHtml(resetLink)}</a></div>` : ""}
+      ${
+        recoveryCode
+          ? `<div class="recovery-code-box"><p>Save this recovery code now. It is shown once. You will need it if you forget your password. KovaQuote cannot email it to you.</p><p class="recovery-code num">${escapeHtml(recoveryCode)}</p></div>`
+          : ""
+      }
+      ${
+        isRecoveryDone
+          ? `<p class="center-note"><a class="btn btn-primary btn-full" href="/login">Continue to log in</a></p>`
+          : `<form method="POST" action="${isSignup ? "/signup" : isForgot ? "/forgot" : isReset ? "/reset" : "/login"}">
+        ${sourceFields}
+        ${
+          isSignup
+            ? `<div class="field"><label for="business_name">Business name</label><input id="business_name" name="business_name" required maxlength="120" value="${escapeHtml(values.business_name || "")}"></div>`
+            : ""
+        }
+        ${
+          isReset
+            ? `<input type="hidden" name="token" value="${escapeHtml(values.token || "")}">`
+            : `<div class="field"><label for="email">Email</label><input id="email" name="email" type="email" required maxlength="254" value="${escapeHtml(values.email || "")}" autocomplete="username"></div>`
+        }
+        ${
+          isForgot
+            ? `<div class="field"><label for="recovery_code">Recovery code</label><input id="recovery_code" name="recovery_code" required maxlength="32" autocomplete="one-time-code" value="${escapeHtml(values.recovery_code || "")}"></div>`
+            : ""
+        }
+        <div class="field"><label for="password">${isForgot || isReset ? "New password" : "Password"}</label><input id="password" name="password" type="password" required minlength="8" maxlength="128" autocomplete="${isSignup || isForgot || isReset ? "new-password" : "current-password"}"></div>
+        <button type="submit" class="btn btn-primary btn-full">${isSignup ? "Create account" : isForgot ? "Save new password" : isReset ? "Save password" : "Log in"}</button>
+      </form>`
+      }
+      <p class="center-note">
+        ${
+          isSignup
+            ? 'Already have an account? <a href="/login"><strong>Log in</strong></a>'
+            : isForgot || isReset
+              ? '<a href="/login"><strong>Back to log in</strong></a>'
+              : 'New here? <a href="/signup"><strong>Start free</strong></a> · <a href="/forgot">Forgot password?</a>'
+        }
+      </p>
+    </div>`;
+  return publicLayout({ title, body });
+}
+
+function usageBanner(usage) {
+  if (!usage || usage.limit == null) return "";
+  if (usage.atLimit) {
+    return `<div class="banner banner-red">You have used all ${usage.limit} free estimates this month. <a href="/pricing">See Monthly $19 and Yearly $149</a>.</div>`;
+  }
+  return `<div class="usage-chip">Free plan · ${usage.used} of ${usage.limit} estimates used this month</div>`;
+}
+
+export function renderHomePage({ user, records, filter = "all", usage }) {
+  const invoicedEstimateIds = new Set(records.invoices.map((inv) => inv.estimate_id).filter((id) => id != null));
+  const activeEstimates = records.estimates.filter((e) => !e.invoice_id && !invoicedEstimateIds.has(e.id));
+  const rows = [];
+  if (filter === "all") {
+    for (const e of activeEstimates) {
+      rows.push({
+        kind: "estimate",
+        id: e.id,
+        customer_name: e.customer_name || "Untitled customer",
+        job_title: e.job_title || `Estimate #${e.doc_number}`,
+        status: e.status,
+        total_cents: e.total_cents,
+        share_token: e.share_token,
+        invoice_id: e.invoice_id,
+        updated_at: e.updated_at,
+        href: e.status === "draft" ? `/estimates/${e.id}/edit` : `/estimates/${e.id}`,
+      });
+    }
+    for (const inv of records.invoices) {
+      const paid = inv.status === "paid" && inv.paid_at;
+      rows.push({
+        kind: "invoice",
+        id: inv.id,
+        customer_name: inv.customer_name || "Untitled customer",
+        job_title: inv.job_title || `Invoice #${inv.doc_number}`,
+        status: paid ? "paid" : "unpaid",
+        total_cents: inv.total_cents,
+        deposit_cents: inv.deposit_cents,
+        share_token: inv.share_token,
+        updated_at: inv.updated_at,
+        href: `/invoices/${inv.id}`,
+      });
+    }
+  } else if (filter === "estimates") {
+    for (const e of records.estimates) {
+      rows.push({
+        kind: "estimate",
+        id: e.id,
+        customer_name: e.customer_name || "Untitled customer",
+        job_title: e.job_title || `Estimate #${e.doc_number}`,
+        status: e.status,
+        total_cents: e.total_cents,
+        share_token: e.share_token,
+        invoice_id: e.invoice_id,
+        updated_at: e.updated_at,
+        href: e.status === "draft" ? `/estimates/${e.id}/edit` : `/estimates/${e.id}`,
+      });
+    }
+  } else {
+    for (const inv of records.invoices) {
+      const paid = inv.status === "paid" && inv.paid_at;
+      rows.push({
+        kind: "invoice",
+        id: inv.id,
+        customer_name: inv.customer_name || "Untitled customer",
+        job_title: inv.job_title || `Invoice #${inv.doc_number}`,
+        status: paid ? "paid" : "unpaid",
+        total_cents: inv.total_cents,
+        deposit_cents: inv.deposit_cents,
+        updated_at: inv.updated_at,
+        href: `/invoices/${inv.id}`,
+      });
+    }
+  }
+  rows.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+  const totalAll = activeEstimates.length + records.invoices.length;
+
+  function nextAction(row) {
+    if (row.kind === "estimate") {
+      if (row.status === "accepted") {
+        return `<form method="POST" action="/estimates/${row.id}/convert"><button type="submit" class="copper-action">Turn into invoice ${icon("arrowRight", "icon icon-sm")}</button></form>`;
+      }
+      if (row.status === "sent") {
+        return `<button type="button" class="copper-action" data-copy-link="/e/${escapeHtml(row.share_token)}">${icon("copy", "icon icon-sm")}<span>Copy link</span></button>`;
+      }
+      if (row.status === "changes_requested") {
+        return `<a href="/estimates/${row.id}" class="copper-action">Review note</a>`;
+      }
+      if (row.status === "declined") {
+        return `<a href="/estimates/${row.id}" class="copper-action">Review decline</a>`;
+      }
+      if (row.status === "invoiced" && row.invoice_id) {
+        return `<a href="/invoices/${row.invoice_id}" class="copper-action">View invoice</a>`;
+      }
+      return `<a href="/estimates/${row.id}/edit" class="copper-action">Continue draft</a>`;
+    }
+    if (row.status === "unpaid") {
+      return `<form method="POST" action="/invoices/${row.id}/mark-paid"><button type="submit" class="copper-action">${icon("check", "icon icon-sm")}<span>Mark paid</span></button></form>`;
+    }
+    return `<a href="/invoices/${row.id}" class="copper-action">View receipt</a>`;
+  }
+
+  const list =
+    rows.length === 0
+      ? `<div class="card empty-state">
+          <h2>Start with your first estimate</h2>
+          <p class="page-lead">Write an estimate, send your customer the link, and they approve with no account. Approved estimates become invoices in one tap.</p>
+          <a href="/estimates/new" class="btn btn-primary">${icon("plus")}<span>New estimate</span></a>
+        </div>`
+      : `<div class="record-list">${rows
+          .map(
+            (r) => {
+              const showBalance = r.kind === "invoice" && r.status === "unpaid" && r.deposit_cents;
+              const amount = showBalance ? invoiceBalanceCents(r) : r.total_cents;
+              const job = showBalance
+                ? `${r.job_title} · Amount due ${formatCents(amount)} · Total ${formatCents(r.total_cents)} · Deposit ${formatCents(r.deposit_cents)} · Balance after deposit ${formatCents(amount)}`
+                : r.job_title;
+              return `<article class="record-card">
+              <div class="record-top">
+                <div class="record-customer"><a href="${r.href}">${escapeHtml(r.customer_name)}</a></div>
+                <div class="record-amount num">${formatCents(amount)}</div>
+              </div>
+              <div class="record-job">${escapeHtml(job)}</div>
+              <div class="record-bottom">${statusPill(r.status)}${nextAction(r)}</div>
+            </article>`;
+            },
+          )
+          .join("")}</div>`;
+
+  const body = `
+    <div class="workspace-head">
+      <div>
+        <h1>Estimates & invoices</h1>
+        <p class="page-lead">One list of every estimate and invoice: draft, sent, changes requested, accepted, unpaid, and paid.</p>
+      </div>
+      <div class="workspace-head-meta num"><a href="/unpaid">${records.summary.unpaid_count} unpaid · ${formatCents(records.summary.unpaid_total_cents)}</a></div>
+    </div>
+    ${usageBanner(usage)}
+    <div class="filter-bar">
+      <a href="/?filter=all" class="filter-pill ${filter === "all" ? "active" : ""}">All (${totalAll})</a>
+      <a href="/?filter=estimates" class="filter-pill ${filter === "estimates" ? "active" : ""}">Estimates</a>
+      <a href="/?filter=invoices" class="filter-pill ${filter === "invoices" ? "active" : ""}">Invoices</a>
+      <a href="/unpaid" class="filter-pill">Unpaid</a>
+    </div>
+    <a href="/estimates/new" class="btn btn-primary mobile-new">${icon("plus")}<span>New estimate</span></a>
+    ${list}`;
+  return layout({ title: "Workspace", user, activeNav: filter === "all" ? "all" : filter, body });
+}
+
+function lineEditor(items) {
+  const rows = (items && items.length ? items : [{ description: "", qty: "1", unit: "", price: "" }])
+    .map((it, idx) => {
+      const qty = it.raw ? it.qty : it.qty_thousandths != null ? String(it.qty_thousandths / 1000) : it.qty || "1";
+      const unit = it.raw ? it.unit : it.unit || "";
+      const price = it.raw ? it.price : it.unit_price_cents ? formatCentsPlain(it.unit_price_cents) : it.price || "";
+      return `<div class="line-row" data-line>
+        <input type="text" name="item_description" data-field="description" maxlength="200" placeholder="Work or material" value="${escapeHtml(it.description || "")}" aria-label="Item ${idx + 1} description">
+        <div class="qty-unit-price">
+          <input type="text" name="item_qty" data-field="qty" inputmode="decimal" value="${escapeHtml(qty)}" aria-label="Item ${idx + 1} quantity">
+          <input type="text" name="item_unit" data-field="unit" maxlength="24" placeholder="hr, sq ft, each" value="${escapeHtml(unit)}" aria-label="Item ${idx + 1} unit">
+          <input type="text" name="item_price" data-field="price" inputmode="decimal" placeholder="0.00" value="${escapeHtml(price)}" aria-label="Item ${idx + 1} price">
+        </div>
+      </div>`;
+    })
+    .join("");
+  return rows;
+}
+
+export function renderEstimateBuilderPage({ user, estimate, savedItems, error, submitted, usage }) {
+  const src = submitted || estimate || {};
+  const items = submitted?.items || estimate?.items || [];
+  const isEdit = Boolean(estimate);
+  const chips = savedItems
+    .map(
+      (s) => `<button type="button" class="saved-chip" data-desc="${escapeHtml(s.description)}" data-unit="${escapeHtml(s.unit)}" data-price="${formatCentsPlain(s.unit_price_cents)}">${escapeHtml(s.description)} · ${formatCents(s.unit_price_cents)}${s.unit ? ` / ${escapeHtml(s.unit)}` : ""}</button>`,
+    )
+    .join("");
+  const body = `
+    <div class="page-head">
+      <a href="/" class="back-link">${icon("arrowLeft", "icon icon-sm")} All work</a>
+      <h1>${isEdit ? `Edit estimate #${estimate.doc_number}` : "New estimate"}</h1>
+      <p class="page-lead">Autosave is on. Totals are calculated on the server.</p>
+      ${estimate?.status === "accepted" || estimate?.changed_after_approval ? `<p class="page-lead">Saving changes keeps the old approval record and asks the customer to approve the new version.</p>` : ""}
+      ${estimate?.status === "declined" ? `<p class="page-lead">Saving reopens this declined estimate as a draft. Mark it sent again when it is ready.</p>` : ""}
+    </div>
+    ${usageBanner(usage)}
+    ${error ? `<div class="banner banner-red">${escapeHtml(error)}</div>` : ""}
+    <form method="POST" action="${isEdit ? `/estimates/${estimate.id}/save` : "/estimates/save"}" data-estimate-form data-estimate-id="${isEdit ? estimate.id : ""}">
+      <section class="card">
+        <div class="field"><label for="customer_name">Customer name</label><input id="customer_name" name="customer_name" maxlength="120" value="${escapeHtml(src.customer_name || "")}"></div>
+        <div class="field"><label for="customer_contact">Customer phone</label><input id="customer_contact" name="customer_contact" maxlength="120" value="${escapeHtml(src.customer_contact || "")}" placeholder="Used only to open your texting app"></div>
+        <div class="field"><label for="job_title">Service</label><input id="job_title" name="job_title" maxlength="160" value="${escapeHtml(src.job_title || "")}" placeholder="What the customer is hiring you for"></div>
+      </section>
+      ${chips ? `<div class="saved-chip-row">${chips}</div>` : ""}
+      <section class="card">
+        <h2 class="card-title">Line items</h2>
+        <div data-lines>${lineEditor(items)}</div>
+        <button type="button" class="btn btn-secondary" data-add-line>Add line</button>
+      </section>
+      <section class="card">
+        <div class="field"><label for="not_included">Not included</label><textarea id="not_included" name="not_included" maxlength="500">${escapeHtml(src.not_included || "")}</textarea></div>
+        <div class="field"><label for="valid_until">Valid until</label>${validUntilField(src.valid_until || "")}</div>
+        <div class="field"><label for="tax_percent">Tax %</label><input id="tax_percent" name="tax_percent" inputmode="decimal" value="${escapeHtml(src.tax_percent != null ? src.tax_percent : estimate ? formatTaxPercent(estimate.tax_rate_bps) : "")}"></div>
+        <div class="field"><label for="deposit">Deposit</label><input id="deposit" name="deposit" inputmode="decimal" value="${escapeHtml(depositFieldValue(src, estimate))}"><p class="page-lead">Check your state's rules on deposits.</p></div>
+      </section>
+      <div class="bottom-total-bar">
+        <div class="bottom-total-top"><span>Estimate total</span><strong id="live-total-display" class="num">${formatCents(estimate?.total_cents || 0)}</strong></div>
+        <p class="autosave-status" data-autosave-status>Autosave on</p>
+        <button type="submit" class="btn btn-primary btn-full">Preview & send</button>
+      </div>
+    </form>`;
+  return layout({ title: isEdit ? "Edit estimate" : "New estimate", user, activeNav: "estimates", body, narrow: true });
+}
+
+function renderDocumentLines(items) {
+  return `<div class="doc-lines">
+    ${items
+      .map(
+        (it) => `<div class="doc-line">
+          <div>
+            <div class="doc-line-desc">${escapeHtml(it.description)}</div>
+            <div class="doc-line-sub num">${escapeHtml(formatQuantityLabel(it.qty_thousandths, it.unit))} × ${formatCents(it.unit_price_cents)}</div>
+          </div>
+          <div class="doc-line-amount num">${formatCents(it.line_total_cents)}</div>
+        </div>`,
+      )
+      .join("")}
+  </div>`;
+}
+
+function timeZoneOptions(user) {
+  const confirmed = Boolean(user?.timezone_confirmed);
+  const current = confirmed ? normalizeTimeZone(user.timezone) : "";
+  const zones = current && !BUSINESS_TIME_ZONES.some(([zone]) => zone === current)
+    ? [[current, current], ...BUSINESS_TIME_ZONES]
+    : BUSINESS_TIME_ZONES;
+  const unset = `<option value=""${confirmed ? "" : " selected"}>Not set</option>`;
+  return `${unset}${zones
+    .map(([zone, label]) => `<option value="${escapeHtml(zone)}"${zone === current ? " selected" : ""}>${escapeHtml(label)}</option>`)
+    .join("")}`;
+}
+
+function validUntilLine(value, source) {
+  if (!value) return "";
+  const expired = validUntilHasPassed(value, new Date(), expiryTimeZone(source));
+  return `<p>Valid until: ${escapeHtml(formatValidUntil(value))}. ${escapeHtml(validUntilZoneNote(source, { expired }))}</p>`;
+}
+
+function depositFieldValue(src, estimate) {
+  if (src.deposit != null && src.deposit !== "") return src.deposit;
+  if (estimate?.deposit_cents) return formatCentsPlain(estimate.deposit_cents);
+  return "";
+}
+
+function depositLines(doc, { invoice = false } = {}) {
+  if (!doc?.deposit_cents) return "";
+  const balance = Math.max(0, (doc.total_cents || 0) - doc.deposit_cents);
+  return `<div class="doc-deposit">
+    <div><span>${invoice ? "Deposit" : "Deposit due on acceptance"}</span><span class="num">${formatCents(doc.deposit_cents)}</span></div>
+    <div><span>Balance after deposit</span><span class="num">${formatCents(balance)}</span></div>
+  </div>`;
+}
+
+function approvalBlock(doc, { acceptedHref, historyHrefBase }) {
+  const latest = doc.approval_records?.[0];
+  const line = latest
+    ? approvalRecordLine(latest)
+    : doc.approved_at && doc.approved_by_name
+      ? approvalRecordLine({ approver_name: doc.approved_by_name, approved_at: doc.approved_at, timezone: "UTC" })
+      : "";
+  const history = (doc.approval_records || [])
+    .map((record, idx) => {
+      const href = `${historyHrefBase}/${record.id}`;
+      return `<li><a href="${escapeHtml(href)}">${escapeHtml(approvalRecordLine(record))}</a>${idx === 0 ? " · latest" : ""}</li>`;
+    })
+    .join("");
+  return `${doc.changed_after_approval ? `<div class="banner banner-amber">Changed after approval</div>` : ""}
+    ${line && (doc.status === "accepted" || doc.status === "invoiced" || latest) ? `<p class="approval-line">${escapeHtml(line)}</p>` : ""}
+    ${latest ? `<p><a href="${escapeHtml(acceptedHref)}">View accepted version</a></p>` : ""}
+    ${history && (doc.approval_records || []).length > 1 ? `<div class="approval-history"><p class="page-lead">Approval record history</p><ul>${history}</ul></div>` : ""}`;
+}
+
+function totalsBlock(doc, label, { invoice = false } = {}) {
+  const deposit = Number(doc?.deposit_cents) || 0;
+  const balance = invoiceBalanceCents(doc);
+  const unpaidWithDeposit = invoice && deposit > 0 && label === "Amount due";
+  return `<div class="doc-totals">
+    <div><span>Subtotal</span><span class="num">${formatCents(doc.subtotal_cents)}</span></div>
+    ${doc.tax_cents ? `<div><span>Tax (${escapeHtml(formatTaxPercent(doc.tax_rate_bps))}%)</span><span class="num">${formatCents(doc.tax_cents)}</span></div>` : ""}
+    ${
+      unpaidWithDeposit
+        ? `<div><span>Total</span><span class="num">${formatCents(doc.total_cents)}</span></div>
+    <div class="doc-deposit">
+      <div><span>Deposit</span><span class="num">${formatCents(deposit)}</span></div>
+    </div>
+    <div class="doc-grand"><span>Amount due</span><strong class="num">${formatCents(balance)}</strong></div>`
+        : `<div class="doc-grand"><span>${escapeHtml(label)}</span><strong class="num">${formatCents(doc.total_cents)}</strong></div>
+    ${depositLines(doc, { invoice })}`
+    }
+  </div>`;
+}
+
+function safeHttpsHref(value) {
+  try {
+    const parsed = new URL(String(value || ""));
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || !parsed.hostname) return "";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
+function paymentMethodsBlock(methods) {
+  const parsed = parsePaymentMethods(methods);
+  if (!hasPaymentMethods(parsed)) return "";
+  const rows = [];
+  if (parsed.venmo) {
+    const href = `https://venmo.com/u/${encodeURIComponent(parsed.venmo)}`;
+    rows.push(`<div class="pay-method"><span>Venmo</span><a href="${escapeHtml(href)}">@${escapeHtml(parsed.venmo)}</a><button type="button" class="btn btn-secondary btn-sm" data-copy-text="${escapeHtml(parsed.venmo)}">Copy</button></div>`);
+  }
+  if (parsed.cashapp) {
+    const href = `https://cash.app/$${encodeURIComponent(parsed.cashapp)}`;
+    rows.push(`<div class="pay-method"><span>Cash App</span><a href="${escapeHtml(href)}">$${escapeHtml(parsed.cashapp)}</a><button type="button" class="btn btn-secondary btn-sm" data-copy-text="$${escapeHtml(parsed.cashapp)}">Copy</button></div>`);
+  }
+  if (parsed.paypal) {
+    const href = safeHttpsHref(parsed.paypal);
+    if (href) rows.push(`<div class="pay-method"><span>PayPal</span><a href="${escapeHtml(href)}">${escapeHtml(href)}</a></div>`);
+  }
+  if (parsed.zelle) {
+    rows.push(`<div class="pay-method"><span>Zelle</span><span>${escapeHtml(parsed.zelle)}</span><button type="button" class="btn btn-secondary btn-sm" data-copy-text="${escapeHtml(parsed.zelle)}">Copy</button></div>`);
+  }
+  for (const link of parsed.links) {
+    const href = safeHttpsHref(link);
+    if (href) rows.push(`<div class="pay-method"><span>Payment link</span><a href="${escapeHtml(href)}">${escapeHtml(href)}</a></div>`);
+  }
+  if (!rows.length) return "";
+  return `<div class="pay-methods"><p><strong>Ways to pay</strong></p>${rows.join("")}</div>`;
+}
+
+function expiredEstimateBanner(estimate, { owner = false, source } = {}) {
+  const zoneSource = source || estimate;
+  if (!estimate?.valid_until || !validUntilHasPassed(estimate.valid_until, new Date(), expiryTimeZone(zoneSource))) return "";
+  if (estimate.status === "accepted" || estimate.status === "invoiced" || estimate.status === "declined") return "";
+  const pretty = formatValidUntil(estimate.valid_until);
+  const zoneNote = validUntilZoneNote(zoneSource, { expired: true });
+  if (owner) {
+    return `<div class="banner banner-amber">This estimate expired after ${escapeHtml(pretty)}. ${escapeHtml(zoneNote)} Extend the valid-until date so the customer can approve or request changes.</div>`;
+  }
+  return `<div class="banner banner-amber">This estimate expired after ${escapeHtml(pretty)}. ${escapeHtml(zoneNote)} Ask the business to extend the date if you still want to approve it or request changes.</div>`;
+}
+
+function invoiceDueBanner(doc, { owner = false } = {}) {
+  const due = formatCents(invoiceBalanceCents(doc));
+  if (doc.deposit_cents) {
+    const total = formatCents(doc.total_cents);
+    const deposit = formatCents(doc.deposit_cents);
+    if (owner) {
+      return `<div class="banner banner-amber">Amount due ${escapeHtml(due)}. The total is ${escapeHtml(total)} and the deposit is ${escapeHtml(deposit)}. Your customer pays you directly. You mark the invoice paid when the money arrives.</div>`;
+    }
+    return `<div class="banner banner-amber">Amount due ${escapeHtml(due)}. The total is ${escapeHtml(total)} and the deposit is ${escapeHtml(deposit)}. Pay the business directly using the instructions below. This page does not collect a payment.</div>`;
+  }
+  if (owner) {
+    return `<div class="banner banner-amber">Unpaid. Your customer pays you directly. You mark the invoice paid when the money arrives.</div>`;
+  }
+  return `<div class="banner banner-amber">Amount due. Pay the business directly using the instructions below. This page does not collect a payment.</div>`;
+}
+
+export function renderEstimatePreviewPage({ user, estimate, baseUrl, error }) {
+  const shareUrl = baseUrl ? `${baseUrl}/e/${estimate.share_token}` : `/e/${estimate.share_token}`;
+  const smsBody = `Hi${estimate.customer_name ? " " + estimate.customer_name : ""}, here is your estimate from ${user.business_name}: ${shareUrl}`;
+  const smsHref = buildSmsHref(estimate.customer_contact, smsBody);
+  const canFollowUp = estimate.status === "sent" || estimate.status === "changes_requested";
+  const followBody = followUpSmsBody({
+    customerName: estimate.customer_name,
+    businessName: user.business_name,
+    shareUrl,
+    validUntil: estimate.valid_until,
+    timeZone: expiryTimeZone(user),
+  });
+  const followHref = buildSmsHref(estimate.customer_contact, followBody);
+  const sentLabel = canFollowUp ? sentAgoLabel(estimate.sent_at) : "";
+  const canSend = estimate.items.length > 0 && estimate.customer_name && estimate.total_cents > 0;
+  const canMarkSent = canSend && (estimate.status === "draft" || estimate.status === "changes_requested");
+  const canShare = canSend && estimate.status !== "draft";
+  const body = `
+    <div class="page-head">
+      <a href="/" class="back-link">${icon("arrowLeft", "icon icon-sm")} All work</a>
+      <h1>Estimate #${estimate.doc_number}</h1>
+      <div>${statusPill(estimate.status)}</div>
+    </div>
+    ${error ? `<div class="banner banner-red">${escapeHtml(error)}</div>` : ""}
+    ${expiredEstimateBanner(estimate, { owner: true, source: user })}
+    ${estimate.status === "changes_requested" ? `<div class="banner banner-amber">Customer asked for changes: ${escapeHtml(estimate.change_request_note)}</div>` : ""}
+    ${estimate.status === "declined" ? `<div class="banner banner-amber">Customer declined this estimate.${estimate.decline_note ? ` ${escapeHtml(estimate.decline_note)}` : ""} Edit it to reopen as a draft.</div>` : ""}
+    ${approvalBlock(estimate, { acceptedHref: `/estimates/${estimate.id}/accepted`, historyHrefBase: `/estimates/${estimate.id}/accepted` })}
+    <article class="doc-card">
+      <div class="doc-kicker">${escapeHtml(user.business_name)}</div>
+      <h2>${escapeHtml(estimate.job_title || "Estimate")}</h2>
+      <p>Prepared for ${escapeHtml(estimate.customer_name || "Customer")}</p>
+      ${renderDocumentLines(estimate.items)}
+      ${totalsBlock(estimate, "Total")}
+      ${validUntilLine(estimate.valid_until, user)}
+      ${user.timezone_confirmed ? "" : `<p class="page-lead"><a href="/settings">Choose a time zone in Settings.</a></p>`}
+      ${estimate.not_included ? `<p>Not included: ${escapeHtml(estimate.not_included)}</p>` : ""}
+    </article>
+    ${
+      canFollowUp
+        ? `<section class="card follow-up-card">
+            ${sentLabel ? `<p class="page-lead">${escapeHtml(sentLabel)}</p>` : ""}
+            <a class="btn btn-secondary btn-full" href="${escapeHtml(followHref)}">Follow up by text</a>
+            <p class="page-lead">This opens your own messaging app with a short reminder. ${escapeHtml(APP_NAME)} does not send the text.</p>
+          </section>`
+        : ""
+    }
+    <div class="btn-stack">
+      ${estimate.status === "draft" || estimate.status === "changes_requested" || estimate.status === "accepted" || estimate.status === "sent" || estimate.status === "declined" ? `<a href="/estimates/${estimate.id}/edit" class="btn btn-secondary btn-full">Edit estimate</a>` : ""}
+      ${
+        canMarkSent
+          ? `<form method="POST" action="/estimates/${estimate.id}/send"><button class="btn btn-primary btn-full" type="submit">Mark as sent</button></form>`
+          : ""
+      }
+      ${
+        canShare
+          ? `<a class="btn btn-secondary btn-full" href="${escapeHtml(smsHref)}">Send by text</a>
+             <button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}">Copy share link</button>`
+          : ""
+      }
+      ${
+        canSend
+          ? ""
+          : `<div class="banner banner-amber">Add a customer name, at least one line item, and a price above $0 before sending.</div>`
+      }
+      ${estimate.status !== "draft" ? `<p class="share-url">${escapeHtml(shareUrl)}</p>` : `<p class="page-lead">The customer link stays closed until you mark this estimate as sent.</p>`}
+      ${estimate.status === "accepted" ? `<form method="POST" action="/estimates/${estimate.id}/convert"><button class="btn btn-primary btn-full" type="submit">Turn into invoice</button></form>` : ""}
+      <button type="button" class="btn btn-secondary btn-full" data-print>${icon("printer")}<span>Print or save PDF</span></button>
+    </div>`;
+  return layout({ title: `Estimate #${estimate.doc_number}`, user, activeNav: "estimates", body, narrow: true });
+}
+
+export function renderInvoicePage({ user, invoice, baseUrl }) {
+  const paid = invoice.status === "paid" && invoice.paid_at;
+  const shareUrl = baseUrl ? `${baseUrl}/i/${invoice.share_token}` : `/i/${invoice.share_token}`;
+  const smsHref = buildSmsHref(invoice.customer_contact, `Hi${invoice.customer_name ? " " + invoice.customer_name : ""}, here is your invoice from ${user.business_name}: ${shareUrl}`);
+  const body = `
+    <div class="page-head">
+      <a href="/" class="back-link">${icon("arrowLeft", "icon icon-sm")} All work</a>
+      <h1>Invoice #${invoice.doc_number}</h1>
+      <div>${statusPill(paid ? "paid" : "unpaid")}</div>
+      <p class="page-lead">${escapeHtml(invoiceSentAgoLabel(invoice))}</p>
+    </div>
+      ${paid ? `<div class="banner banner-green">Paid on ${escapeHtml(formatShortDate(invoice.paid_at))}.</div>` : invoiceDueBanner(invoice, { owner: true })}
+    <article class="doc-card">
+      <div class="doc-kicker">${escapeHtml(user.business_name)}</div>
+      <h2>${escapeHtml(invoice.job_title || "Invoice")}</h2>
+      <p>Bill to ${escapeHtml(invoice.customer_name)}</p>
+      ${renderDocumentLines(invoice.items)}
+      ${totalsBlock(invoice, paid ? "Total paid" : "Amount due", { invoice: true })}
+      <p><strong>How to pay:</strong> ${escapeHtml(invoice.payment_instructions)}</p>
+      ${paymentMethodsBlock(invoice.payment_methods)}
+      <p class="pay-note">Your customer pays you directly. You mark the invoice paid. KovaQuote does not collect this payment.</p>
+    </article>
+    <div class="btn-stack">
+      ${invoice.sent_at ? "" : `<form method="POST" action="/invoices/${invoice.id}/send"><button class="btn btn-secondary btn-full" type="submit">Mark as sent</button></form>`}
+      <a class="btn btn-secondary btn-full" href="${escapeHtml(smsHref)}">Send by text</a>
+      <button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}">Copy share link</button>
+      <a class="btn btn-secondary btn-full" href="/i/${escapeHtml(invoice.share_token)}">Open customer view</a>
+      ${
+        paid
+          ? `<form method="POST" action="/invoices/${invoice.id}/mark-unpaid"><button class="btn btn-secondary btn-full" type="submit">Mark as unpaid</button></form>`
+          : `<form method="POST" action="/invoices/${invoice.id}/mark-paid"><button class="btn btn-primary btn-full" type="submit">Mark as paid</button></form>`
+      }
+      <button type="button" class="btn btn-secondary btn-full" data-print>Print or save PDF</button>
+    </div>`;
+  return layout({ title: `Invoice #${invoice.doc_number}`, user, activeNav: "invoices", body, narrow: true });
+}
+
+export function renderPublicEstimatePage({ doc, message, error }) {
+  const closed = doc.status === "accepted" || doc.status === "invoiced";
+  const declined = doc.status === "declined";
+  const expired = !closed && !declined && validUntilHasPassed(doc.valid_until, new Date(), expiryTimeZone(doc));
+  const canRespond = estimateApprovalOpen(doc, new Date(), expiryTimeZone(doc));
+  const body = `
+    <article class="doc-card public-doc">
+      <div class="doc-kicker">${escapeHtml(doc.business_name)}</div>
+      <div class="doc-meta">Estimate #${doc.doc_number} · ${escapeHtml(STATUS_LABELS[doc.status] || doc.status)}</div>
+      <h1>${escapeHtml(doc.job_title || "Estimate")}</h1>
+      <p>Prepared for ${escapeHtml(doc.customer_name || "Customer")}</p>
+      ${message ? `<div class="banner banner-green">${escapeHtml(message)}</div>` : ""}
+      ${error ? `<div class="banner banner-red">${escapeHtml(error)}</div>` : ""}
+      ${expired ? expiredEstimateBanner(doc, { source: doc }) : ""}
+      ${doc.status === "changes_requested" && doc.change_request_note ? `<div class="banner banner-amber">You asked for changes: ${escapeHtml(doc.change_request_note)}</div>` : ""}
+      ${declined ? `<div class="banner banner-amber">You declined this estimate.${doc.decline_note ? ` ${escapeHtml(doc.decline_note)}` : ""}</div>` : ""}
+      ${approvalBlock(doc, { acceptedHref: `/e/${doc.share_token}/accepted`, historyHrefBase: `/e/${doc.share_token}/accepted` })}
+      ${renderDocumentLines(doc.items)}
+      ${totalsBlock(doc, "Total")}
+      ${validUntilLine(doc.valid_until, doc)}
+      ${doc.not_included ? `<p>Not included: ${escapeHtml(doc.not_included)}</p>` : ""}
+    </article>
+    ${
+      closed
+        ? `<p class="center-note">This estimate is approved. No account was needed.</p>`
+        : declined
+          ? `<p class="center-note">This estimate is declined. Ask the business if you want an updated estimate.</p>`
+        : canRespond
+          ? `<form method="POST" action="/e/${escapeHtml(doc.share_token)}/approve" class="btn-stack">
+            <input type="hidden" name="content_version" value="${escapeHtml(doc.content_version || "")}">
+            <div class="field"><label for="approver_name">Your name</label><input id="approver_name" name="approver_name" maxlength="120" value="${escapeHtml(doc.customer_name || "")}"></div>
+            <button class="btn btn-primary btn-full" type="submit">Approve estimate</button>
+          </form>
+          <form method="POST" action="/e/${escapeHtml(doc.share_token)}/request-changes" class="btn-stack">
+            <div class="field"><label for="note">Request changes</label><textarea id="note" name="note" maxlength="1000" required placeholder="What should change?"></textarea></div>
+            <button class="btn btn-secondary btn-full" type="submit">Request changes</button>
+          </form>
+          <form method="POST" action="/e/${escapeHtml(doc.share_token)}/decline" class="btn-stack">
+            <div class="field"><label for="decline_note">Decline</label><textarea id="decline_note" name="note" maxlength="500" placeholder="Optional note"></textarea></div>
+            <button class="btn btn-secondary btn-full" type="submit">Decline estimate</button>
+          </form>`
+          : `<p class="center-note">Approval, change requests, and decline stay closed until the valid-until date is extended.</p>`
+    }
+    <button type="button" class="btn btn-secondary btn-full" data-print>Print or save PDF</button>
+    <p class="center-note">No account or sign-in required.</p>`;
+  return publicLayout({ title: `Estimate from ${doc.business_name}`, body });
+}
+
+export function renderPublicInvoicePage({ doc }) {
+  const paid = doc.status === "paid" && doc.paid_at;
+  const body = `
+    <article class="doc-card public-doc">
+      <div class="doc-kicker">${escapeHtml(doc.business_name)}</div>
+      <div class="doc-meta">Invoice #${doc.doc_number}</div>
+      <h1>${escapeHtml(doc.job_title || "Invoice")}</h1>
+      <p>Bill to ${escapeHtml(doc.customer_name)}</p>
+      ${paid ? `<div class="banner banner-green">Paid on ${escapeHtml(formatShortDate(doc.paid_at))}. Thank you!</div>` : invoiceDueBanner(doc)}
+      ${renderDocumentLines(doc.items)}
+      ${totalsBlock(doc, paid ? "Total paid" : "Amount due", { invoice: true })}
+      <p><strong>How to pay:</strong> ${escapeHtml(doc.payment_instructions)}</p>
+      ${paymentMethodsBlock(doc.payment_methods)}
+    </article>
+    <button type="button" class="btn btn-secondary btn-full" data-print>Print or save PDF</button>
+    <p class="center-note">No account or sign-in required.</p>`;
+  return publicLayout({ title: `Invoice from ${doc.business_name}`, body });
+}
+
+export function renderSettingsPage({ user, savedItems, message, error, recoveryCode = "", billingReady = false }) {
+  const items = savedItems
+    .map(
+      (s) => `<div class="saved-item"><div><strong>${escapeHtml(s.description)}</strong><div class="muted">${formatCents(s.unit_price_cents)}${s.unit ? ` / ${escapeHtml(s.unit)}` : ""}</div></div>
+      <form method="POST" action="/settings/saved-items/${s.id}/delete"><button class="btn btn-secondary" type="submit">Remove</button></form></div>`,
+    )
+    .join("");
+  const body = `
+    <div class="page-head"><h1>Settings</h1></div>
+    ${message ? `<div class="banner banner-green">${escapeHtml(message)}</div>` : ""}
+    ${error ? `<div class="banner banner-red">${escapeHtml(error)}</div>` : ""}
+    <section class="card">
+      <h2 class="card-title">Business</h2>
+      <form method="POST" action="/settings">
+        <div class="field"><label for="business_name">Business name</label><input id="business_name" name="business_name" maxlength="120" value="${escapeHtml(user.business_name)}"></div>
+        <div class="field"><label for="payment_instructions">Payment instructions</label><textarea id="payment_instructions" name="payment_instructions" maxlength="300">${escapeHtml(user.payment_instructions)}</textarea></div>
+        <details class="pay-settings"${hasPaymentMethods(paymentMethodsFromUser(user)) ? " open" : ""}>
+          <summary>How customers can pay you</summary>
+          <p class="page-lead">Optional. Only filled-in methods appear on invoices. KovaQuote does not collect cards or bank details.</p>
+          <div class="field"><label for="pay_venmo">Venmo username</label><input id="pay_venmo" name="pay_venmo" maxlength="31" value="${escapeHtml(user.pay_venmo || "")}" placeholder="yourshop"></div>
+          <div class="field"><label for="pay_cashapp">Cash App $cashtag</label><input id="pay_cashapp" name="pay_cashapp" maxlength="21" value="${escapeHtml(user.pay_cashapp ? `$${user.pay_cashapp}` : "")}" placeholder="$yourshop"></div>
+          <div class="field"><label for="pay_paypal">PayPal.me or PayPal link</label><input id="pay_paypal" name="pay_paypal" maxlength="200" value="${escapeHtml(user.pay_paypal || "")}" placeholder="yourshop or https://paypal.me/yourshop"></div>
+          <div class="field"><label for="pay_zelle">Zelle email or phone</label><input id="pay_zelle" name="pay_zelle" maxlength="80" value="${escapeHtml(user.pay_zelle || "")}" placeholder="pay@yourshop.com"></div>
+          <div class="field"><label for="pay_links">Other payment links</label><textarea id="pay_links" name="pay_links" maxlength="600" placeholder="https://">${escapeHtml(payLinksText(user.pay_links))}</textarea><p class="page-lead">Up to 3 links. Each must start with https.</p></div>
+        </details>
+        <div class="field"><label for="timezone">Time zone</label><select id="timezone" name="timezone">${timeZoneOptions(user)}</select><p class="page-lead">${user.timezone_confirmed ? "Valid-until dates end at midnight in this time zone." : "Choose a time zone. This account does not have a confirmed time zone. Until you choose, a valid-until date stays open through the end of that day in every US time zone. Saving other settings leaves the time zone unset."}</p></div>
+        <button class="btn btn-primary" type="submit">Save settings</button>
+      </form>
+    </section>
+    <section class="card">
+      <h2 class="card-title">Saved prices</h2>
+      ${items || `<p class="page-lead">Save the prices you reuse so a new estimate is faster.</p>`}
+      <form method="POST" action="/settings/saved-items">
+        <div class="field"><label for="si_description">Description</label><input id="si_description" name="description" maxlength="160" required></div>
+        <div class="field"><label for="si_unit">Unit</label><input id="si_unit" name="unit" maxlength="24" placeholder="hr, sq ft, each"></div>
+        <div class="field"><label for="si_price">Price</label><input id="si_price" name="price" required placeholder="150.00"></div>
+        <button class="btn btn-secondary btn-full" type="submit">Save price</button>
+      </form>
+    </section>
+    <section class="card">
+      <h2 class="card-title">Password</h2>
+      <form method="POST" action="/settings/password">
+        <div class="field"><label for="current_password">Current password</label><input id="current_password" name="current_password" type="password" required maxlength="128"></div>
+        <div class="field"><label for="new_password">New password</label><input id="new_password" name="new_password" type="password" required minlength="8" maxlength="128"></div>
+        <button class="btn btn-secondary" type="submit">Change password</button>
+      </form>
+    </section>
+    <section class="card">
+      <h2 class="card-title">Recovery code</h2>
+      <p class="page-lead">KovaQuote does not send email. A recovery code lets you set a new password if you are locked out. Creating a new code replaces the old one. The code is shown once.</p>
+      ${recoveryCode ? `<div class="recovery-code-box"><p>Save this recovery code now.</p><p class="recovery-code num">${escapeHtml(recoveryCode)}</p></div>` : ""}
+      <form method="POST" action="/settings/recovery-code"><button class="btn btn-secondary" type="submit">Create a new recovery code</button></form>
+    </section>
+    <section class="card">
+      <h2 class="card-title">Account</h2>
+      <p>Signed in as <strong>${escapeHtml(user.email)}</strong></p>
+      <p class="page-lead">Plan: ${escapeHtml(user.plan === "monthly" ? "Monthly" : user.plan === "yearly" ? "Yearly" : "Free")}</p>
+      ${
+        billingReady
+          ? `<div class="btn-stack">
+              ${user.plan === "free" ? `<form method="POST" action="/billing/checkout"><input type="hidden" name="plan" value="monthly"><button class="btn btn-primary btn-full" type="submit">Upgrade to Monthly · ${monthlyPriceLabel()}</button></form>
+              <form method="POST" action="/billing/checkout"><input type="hidden" name="plan" value="yearly"><button class="btn btn-secondary btn-full" type="submit">Upgrade to Yearly · ${yearlyPriceLabel()}</button></form>` : ""}
+              ${user.stripe_customer_id ? `<form method="POST" action="/billing/portal"><button class="btn btn-secondary btn-full" type="submit">Manage or cancel subscription</button></form>` : ""}
+            </div>`
+          : `<p class="page-lead">Checkout is not connected yet. Monthly is ${monthlyPriceLabel()}. Yearly is ${yearlyPriceLabel()}.</p>`
+      }
+      <div class="btn-stack">
+        <a href="/api/export.csv" class="btn btn-secondary">Export CSV</a>
+        <form method="POST" action="/logout"><button type="submit" class="btn btn-secondary btn-full">Log out</button></form>
+      </div>
+    </section>`;
+  return layout({ title: "Settings", user, activeNav: "settings", body, narrow: true });
+}
+
+export function renderUnpaidInvoicesPage({ user, invoices, baseUrl }) {
+  const rows = invoices
+    .map((inv) => {
+      const shareUrl = baseUrl ? `${baseUrl}/i/${inv.share_token}` : `/i/${inv.share_token}`;
+      const balanceCents = invoiceBalanceCents(inv);
+      const smsBody = invoiceReminderSmsBody({
+        customerName: inv.customer_name,
+        docNumber: inv.doc_number,
+        amountLabel: formatCents(inv.total_cents),
+        shareUrl,
+        businessName: user.business_name,
+        depositLabel: inv.deposit_cents ? formatCents(inv.deposit_cents) : "",
+        balanceLabel: inv.deposit_cents ? formatCents(balanceCents) : "",
+      });
+      const smsHref = buildSmsHref(inv.customer_contact, smsBody);
+      const sentLabel = invoiceSentAgoLabel(inv);
+      const amountBlock = inv.deposit_cents
+        ? `<div class="record-amount num">${formatCents(balanceCents)}</div>`
+        : `<div class="record-amount num">${formatCents(inv.total_cents)}</div>`;
+      const depositNote = inv.deposit_cents
+        ? `<div class="record-job">Amount due ${escapeHtml(formatCents(balanceCents))} · Total ${escapeHtml(formatCents(inv.total_cents))} · Deposit ${escapeHtml(formatCents(inv.deposit_cents))} · Balance after deposit ${escapeHtml(formatCents(balanceCents))}</div>`
+        : "";
+      return `<article class="record-card unpaid-row">
+        <div class="record-top">
+          <div class="record-customer"><a href="/invoices/${inv.id}">${escapeHtml(inv.customer_name || "Customer")}</a></div>
+          ${amountBlock}
+        </div>
+        <div class="record-job">Invoice #${escapeHtml(String(inv.doc_number))} · ${escapeHtml(sentLabel)}</div>
+        ${depositNote}
+        ${inv.reminded_at ? `<p class="page-lead">Reminded on ${escapeHtml(formatShortDate(inv.reminded_at))}</p>` : ""}
+        ${
+          inv.sent_at
+            ? `<div class="btn-stack">
+          <a class="btn btn-secondary btn-full" href="${escapeHtml(smsHref)}">Remind by text</a>
+          <form method="POST" action="/invoices/${inv.id}/reminded"><button class="btn btn-secondary btn-full" type="submit">Mark reminded</button></form>
+        </div>
+        <p class="page-lead">This opens your own messaging app. You can edit the message before sending. ${escapeHtml(APP_NAME)} does not send the text.</p>`
+            : `<div class="btn-stack"><a class="btn btn-secondary btn-full" href="/invoices/${inv.id}">Open invoice to send it</a></div>
+        <p class="page-lead">Send the invoice before reminding the customer.</p>`
+        }
+      </article>`;
+    })
+    .join("");
+  const body = `
+    <div class="page-head">
+      <a href="/" class="back-link">${icon("arrowLeft", "icon icon-sm")} All work</a>
+      <h1>Unpaid invoices</h1>
+      <p class="page-lead">Open invoices, oldest first. Paid invoices stay hidden here.</p>
+    </div>
+    ${rows || `<div class="card empty-state"><h2>No unpaid invoices</h2><p class="page-lead">When an invoice is waiting to be marked paid, it shows up here.</p></div>`}`;
+  return layout({ title: "Unpaid invoices", user, activeNav: "unpaid", body, narrow: true });
+}
+
+export function renderAcceptedVersionPage({ user, estimate, record, records, customerDoc }) {
+  const snapshot = record.snapshot || {};
+  const doc = {
+    ...snapshot,
+    items: snapshot.items || [],
+    business_name: user?.business_name || customerDoc?.business_name,
+    doc_number: estimate?.doc_number || customerDoc?.doc_number,
+  };
+  const history = (records || [])
+    .map((item) => {
+      const href = user
+        ? `/estimates/${estimate.id}/accepted/${item.id}`
+        : `/e/${customerDoc.share_token}/accepted/${item.id}`;
+      return `<li><a href="${escapeHtml(href)}">${escapeHtml(approvalRecordLine(item))}</a></li>`;
+    })
+    .join("");
+  const body = `
+    <div class="page-head">
+      ${user ? `<a href="/estimates/${estimate.id}" class="back-link">${icon("arrowLeft", "icon icon-sm")} Estimate</a>` : ""}
+      <h1>Approval record</h1>
+      <p class="page-lead">This is the accepted version saved at approval. It is an approval record, not a legal finding.</p>
+    </div>
+    <p class="approval-line">${escapeHtml(approvalRecordLine(record))}</p>
+    <article class="doc-card">
+      <div class="doc-kicker">${escapeHtml(doc.business_name || "")}</div>
+      <div class="doc-meta">Estimate #${escapeHtml(String(doc.doc_number || ""))}</div>
+      <h2>${escapeHtml(doc.job_title || "Estimate")}</h2>
+      <p>Prepared for ${escapeHtml(doc.customer_name || "Customer")}</p>
+      ${renderDocumentLines(doc.items)}
+      ${totalsBlock(doc, "Total")}
+      ${validUntilLine(doc.valid_until, user || customerDoc)}
+      ${doc.not_included ? `<p>Not included: ${escapeHtml(doc.not_included)}</p>` : ""}
+    </article>
+    ${history ? `<section class="card"><h2 class="card-title">Approval record history</h2><ul>${history}</ul></section>` : ""}`;
+  if (user) return layout({ title: "Approval record", user, activeNav: "estimates", body, narrow: true });
+  return publicLayout({ title: "Approval record", body });
+}
+
+export function renderNotFoundPage({ user, customer = false } = {}) {
+  const home = customer ? "/welcome" : user ? "/" : "/welcome";
+  const body = `
+    <div class="card empty-state">
+      <h1>Not found</h1>
+      <p class="page-lead">That link may be unsent, mistyped, or no longer available.</p>
+      <a href="${home}" class="btn btn-primary">Go home</a>
+    </div>`;
+  if (customer || !user) return publicLayout({ title: "Not found", body });
+  return layout({ title: "Not found", user, body, narrow: true });
+}
+
+export function renderLimitPage({ user, usage, billingReady = false }) {
+  const body = `
+    <div class="card empty-state">
+      <h1>Free plan limit reached</h1>
+      <p class="page-lead">${FREE_PLAN_SHORT}. You have used ${usage.used} of ${usage.limit} this month.</p>
+      <p class="page-lead">Monthly is ${monthlyPriceLabel()}. Yearly is ${yearlyPriceLabel()}. ${billingReady ? "Upgrade to keep writing estimates." : "Paid checkout is not connected yet."}</p>
+      ${
+        billingReady
+          ? `<div class="btn-stack">
+              <form method="POST" action="/billing/checkout"><input type="hidden" name="plan" value="monthly"><button class="btn btn-primary btn-full" type="submit">Upgrade to Monthly</button></form>
+              <form method="POST" action="/billing/checkout"><input type="hidden" name="plan" value="yearly"><button class="btn btn-secondary btn-full" type="submit">Upgrade to Yearly</button></form>
+            </div>`
+          : `<a href="/pricing" class="btn btn-primary">See pricing</a>`
+      }
+    </div>`;
+  return layout({ title: "Free plan limit", user, body, narrow: true });
+}
+
+function legalShell({ title, user, body }) {
+  if (user) return layout({ title, user, body, narrow: true });
+  return marketingShell({
+    title,
+    canonicalPath: title === "Privacy" ? "/privacy" : "/terms",
+    body: `<div class="mkt-nav-wrap"><header class="mkt-nav"><a href="/welcome" class="brand-mark">${brandLockup()}</a><nav class="mkt-nav-links"><a href="/help">Help</a><a href="/pricing">Pricing</a><a href="/login">Log in</a></nav></header></div><main class="main-container narrow">${body}</main>${marketingFooter()}`,
+  });
+}
+
+export function renderTermsPage({ user }) {
+  const body = `
+    <div class="page-head"><h1>Terms</h1><p class="page-lead">These terms describe how ${escapeHtml(APP_NAME)} works.</p></div>
+    <section class="card">
+      <p>${escapeHtml(APP_NAME)} is software for writing estimates and invoices. ${FREE_PLAN_SHORT}. Paid plans, when checkout is connected, are Monthly ${monthlyPriceLabel()} and Yearly ${yearlyPriceLabel()} for using the software.</p>
+      <p>You are responsible for the estimates, invoices, customer details, and payment instructions you enter. Your customer pays you directly. ${escapeHtml(APP_NAME)} does not process customer invoice payments and does not collect cards or bank details for those payments.</p>
+      <p>${escapeHtml(APP_NAME)} does not send texts or emails. Share links open in your own messaging app.</p>
+      <p>Keep your password and recovery code safe. The service is provided as-is for running your estimating and invoicing work.</p>
+    </section>`;
+  return legalShell({ title: "Terms", user, body });
+}
+
+export function renderPrivacyPage({ user }) {
+  const body = `
+    <div class="page-head"><h1>Privacy</h1><p class="page-lead">What ${escapeHtml(APP_NAME)} stores and what it does not do.</p></div>
+    <section class="card">
+      <p>${escapeHtml(APP_NAME)} stores account details needed to run the service: email, password hash, business name, settings, recovery-code hash, and signup source fields such as campaign tags and referring host.</p>
+      <p>It also stores the customers, estimates, invoices, line items, approval records, and payment instructions you enter so you can send share links and keep a status list.</p>
+      <p>${escapeHtml(APP_NAME)} does not send texts or emails, does not process customer invoice payments, and does not sell customer lists. Customer share pages are meant for the person who received the link.</p>
+      <p>Session cookies keep you signed in. You can export your estimates and invoices from Settings.</p>
+    </section>`;
+  return legalShell({ title: "Privacy", user, body });
+}
