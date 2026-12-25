@@ -71,7 +71,7 @@ import {
   updateUserSettings,
 } from "./store.js";
 import { renderDesignGallery, renderDesignVersion } from "../views/designs.js";
-import { renderHomeHeroPage } from "../views/marketingShell.js";
+import { renderHomePage as renderMarketingHomePage } from "../views/marketing/home.js";
 import {
   renderAuthPage,
   renderEstimateBuilderPage,
@@ -373,7 +373,7 @@ export async function handleRequest(request) {
     }
 
     if (method === "GET" && (pathname === "/" && !user)) {
-      return applyHeaders(html(renderHomeHeroPage()), request);
+      return applyHeaders(html(renderMarketingHomePage()), request);
     }
     if (method === "GET" && pathname === "/welcome") {
       return applyHeaders(new Response(null, { status: 301, headers: { location: "/", "cache-control": "public, max-age=3600" } }), request);

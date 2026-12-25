@@ -57,7 +57,9 @@ export function marketingShell({
   const canonicalUrl = `${base}${canonicalPath === "/" ? "/" : canonicalPath}`;
   const fullTitle = title.includes(APP_NAME) ? title : `${title} — ${APP_NAME}`;
   const metaDesc = description || "Build a quote on your phone, text one link, and get it signed with no customer account. Keep 100% of every invoice.";
-  const structured = jsonLd || orgJsonLd(base);
+  const structuredBlocks = Array.isArray(jsonLd)
+    ? jsonLd.map((obj) => `<script type="application/ld+json">${typeof obj === "string" ? obj : JSON.stringify(obj)}</script>`).join("\n  ")
+    : `<script type="application/ld+json">${jsonLd || orgJsonLd(base)}</script>`;
 
   const mobileProductLinks = PRODUCT_ITEMS.map(
     (item) => `<li><a class="mobile-drawer-link" href="${escapeHtml(item.href)}">${escapeHtml(item.title)}</a></li>`,
@@ -90,7 +92,7 @@ export function marketingShell({
   <link rel="preload" href="/fonts/public-sans-400.woff2" as="font" type="font/woff2" crossorigin>
   ${preloadHeroImage ? '<link rel="preload" href="/screens/estimate.avif" as="image" type="image/avif">' : ""}
   <link rel="stylesheet" href="/marketing.css">
-  <script type="application/ld+json">${structured}</script>
+  ${structuredBlocks}
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
