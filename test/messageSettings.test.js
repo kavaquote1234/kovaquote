@@ -397,7 +397,7 @@ describe("Customer message customization & multi-channel send", () => {
     // Approve & convert to invoice, then verify Invoice multi-channel UI & send tracking
     const approve = await send(`/e/${est.share_token}/approve`, {
       method: "POST",
-      form: { approver_name: "Jordan Lee" },
+      form: { approver_name: "Jordan Lee" , esign_acknowledged: "1" },
     });
     assert.equal(approve.status, 200);
 

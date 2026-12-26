@@ -1153,4 +1153,104 @@
     });
   });
 
+
+  // Customer e-signature preview and optional touch/mouse signature pad.
+  const approvalForm = document.querySelector("[data-approval-form]");
+  if (approvalForm) {
+    const nameInput = approvalForm.querySelector("[data-sig-name]");
+    const previewEl = approvalForm.querySelector("[data-sig-preview]");
+    if (nameInput && previewEl) {
+      const syncPreview = () => {
+        previewEl.textContent = nameInput.value.trim();
+      };
+      nameInput.addEventListener("input", syncPreview);
+      syncPreview();
+    }
+
+    const canvas = approvalForm.querySelector("[data-sig-pad]");
+    const sigInput = approvalForm.querySelector("[data-sig-input]");
+    const clearBtn = approvalForm.querySelector("[data-sig-clear]");
+    if (canvas && sigInput && canvas.getContext) {
+      const ctx = canvas.getContext("2d");
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "#141817";
+      let drawing = false;
+      let hasStroke = false;
+
+      function getPoint(ev) {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / (rect.width || 1);
+        const scaleY = canvas.height / (rect.height || 1);
+        const src = ev.touches && ev.touches[0] ? ev.touches[0] : ev;
+        return {
+          x: (src.clientX - rect.left) * scaleX,
+          y: (src.clientY - rect.top) * scaleY,
+        };
+      }
+
+      function startDraw(ev) {
+        if (ev.cancelable) ev.preventDefault();
+        drawing = true;
+        const pt = getPoint(ev);
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y);
+      }
+
+      function moveDraw(ev) {
+        if (!drawing) return;
+        if (ev.cancelable) ev.preventDefault();
+        const pt = getPoint(ev);
+        ctx.lineTo(pt.x, pt.y);
+        ctx.stroke();
+        hasStroke = true;
+      }
+
+      function endDraw() {
+        if (!drawing) return;
+        drawing = false;
+        ctx.closePath();
+        if (hasStroke) {
+          try {
+            sigInput.value = canvas.toDataURL("image/png");
+          } catch {
+            sigInput.value = "";
+          }
+        }
+      }
+
+      canvas.addEventListener("pointerdown", (ev) => {
+        if (canvas.setPointerCapture) {
+          try { canvas.setPointerCapture(ev.pointerId); } catch {}
+        }
+        startDraw(ev);
+      });
+      canvas.addEventListener("pointermove", moveDraw);
+      canvas.addEventListener("pointerup", endDraw);
+      canvas.addEventListener("pointercancel", endDraw);
+      canvas.addEventListener("touchstart", startDraw, { passive: false });
+      canvas.addEventListener("touchmove", moveDraw, { passive: false });
+      canvas.addEventListener("touchend", endDraw);
+
+      if (clearBtn) {
+        clearBtn.addEventListener("click", () => {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          hasStroke = false;
+          sigInput.value = "";
+        });
+      }
+
+      approvalForm.addEventListener("submit", () => {
+        if (hasStroke && !sigInput.value) {
+          try {
+            sigInput.value = canvas.toDataURL("image/png");
+          } catch {
+            sigInput.value = "";
+          }
+        }
+      });
+    }
+  }
+
 })();

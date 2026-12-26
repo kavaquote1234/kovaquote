@@ -583,7 +583,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.equal(changes.status, 200);
     const approve = await req(`/e/${estimate.share_token}/approve`, {
       method: "POST",
-      form: { approver_name: "Elena Alvarez" },
+      form: { approver_name: "Elena Alvarez" , esign_acknowledged: "1" },
     });
     assert.equal(approve.status, 200);
     const acceptedOwner = await req(`/estimates/${estimate.id}`, { cookie });
@@ -746,7 +746,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       assert.doesNotMatch(customer.text, /1 job/);
       assert.match(customer.text, new RegExp(biz.business));
 
-      await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: biz.customer } });
+      await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: biz.customer , esign_acknowledged: "1" } });
       const converted = await req(`/api/estimates/${estimate.id}/convert`, { method: "POST", cookie, json: {} });
       assert.equal(converted.status, 201);
       const invoice = converted.json().invoice;
@@ -827,7 +827,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.equal(pub.status, 404);
     const approve = await req(`/e/${estimate.share_token}/approve`, {
       method: "POST",
-      json: { approver_name: "Riley Chen" },
+      json: { approver_name: "Riley Chen" , esign_acknowledged: "1" },
     });
     assert.equal(approve.status, 404);
     const changes = await req(`/e/${estimate.share_token}/request-changes`, {
@@ -864,7 +864,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     });
     const changesConvert = await req(`/estimates/${estimate.id}/convert`, { method: "POST", cookie, form: {} });
     assert.equal(changesConvert.status, 400);
-    await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Morgan Lee" } });
+    await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Morgan Lee" , esign_acknowledged: "1" } });
     const acceptedConvert = await req(`/api/estimates/${estimate.id}/convert`, { method: "POST", cookie, json: {} });
     assert.equal(acceptedConvert.status, 201);
   });
@@ -896,7 +896,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     await req(`/api/estimates/${estimate.id}/mark-sent`, { method: "POST", cookie, json: {} });
     const badApprover = await req(`/e/${estimate.share_token}/approve`, {
       method: "POST",
-      json: { approver_name: { name: "Pat" } },
+      json: { approver_name: { name: "Pat" , esign_acknowledged: "1" } },
     });
     assert.equal(badApprover.status, 400);
     assert.doesNotMatch(badApprover.text, /\[object Object\]/);
@@ -1041,7 +1041,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.match(xssNote.text, /&lt;script&gt;alert\(2\)&lt;\/script&gt;/);
     assert.doesNotMatch(xssNote.text, /<script>alert\(2\)<\/script>/);
 
-    await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Adv Customer" } });
+    await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Adv Customer" , esign_acknowledged: "1" } });
     const converted = await req(`/api/estimates/${estimate.id}/convert`, { method: "POST", cookie: cookieA, json: {} });
     const invoice = converted.json().invoice;
     const stolenInvoice = await req(`/api/invoices/${invoice.id}`, { cookie: cookieB });
@@ -1106,7 +1106,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       });
       const estimate = created.json().estimate;
       await req(`/api/estimates/${estimate.id}/mark-sent`, { method: "POST", cookie, json: {} });
-      await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: customer } });
+      await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: customer , esign_acknowledged: "1" } });
       const converted = await req(`/api/estimates/${estimate.id}/convert`, { method: "POST", cookie, json: {} });
       await req(`/api/invoices/${converted.json().invoice.id}/mark-sent`, { method: "POST", cookie, json: {} });
       return converted.json().invoice;
@@ -1236,7 +1236,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     await req(`/api/estimates/${created.json().estimate.id}/mark-sent`, { method: "POST", cookie, json: {} });
     const customer = await req(`/e/${created.json().estimate.share_token}`);
     assert.match(customer.text, /Deposit due on acceptance/);
-    await req(`/e/${created.json().estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Elena Alvarez" } });
+    await req(`/e/${created.json().estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Elena Alvarez" , esign_acknowledged: "1" } });
     const converted = await req(`/api/estimates/${created.json().estimate.id}/convert`, { method: "POST", cookie, json: {} });
     const invoice = converted.json().invoice;
     assert.equal(invoice.deposit_cents, 2500);
@@ -1273,7 +1273,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     await req(`/api/estimates/${estimate.id}/mark-sent`, { method: "POST", cookie: cookieA, json: {} });
     const approved = await req(`/e/${estimate.share_token}/approve`, {
       method: "POST",
-      form: { approver_name: "Elena Alvarez" },
+      form: { approver_name: "Elena Alvarez" , esign_acknowledged: "1" },
     });
     assert.equal(approved.status, 200);
     assert.match(approved.text, /Approved by Elena Alvarez on /);
@@ -1337,8 +1337,8 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
 
     const customerChanged = await req(`/e/${estimate.share_token}`);
     assert.match(customerChanged.text, /Changed after approval/);
-    assert.match(customerChanged.text, /Approve estimate/);
-    await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Elena Alvarez" } });
+    assert.match(customerChanged.text, /Sign &amp; approve changes/);
+    await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Elena Alvarez" , esign_acknowledged: "1" } });
     const history = await req(`/estimates/${estimate.id}/accepted`, { cookie: cookieA });
     assert.match(history.text, /On-site work plus materials/);
     assert.match(history.text, /Approval record history/);
@@ -1360,7 +1360,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       },
     });
     await req(`/api/estimates/${other.json().estimate.id}/mark-sent`, { method: "POST", cookie: cookieB, json: {} });
-    await req(`/e/${other.json().estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Other Customer" } });
+    await req(`/e/${other.json().estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Other Customer" , esign_acknowledged: "1" } });
     const otherRecords = await sql("SELECT id FROM estimate_approval_records WHERE estimate_id = $1", [
       other.json().estimate.id,
     ]);
@@ -1399,7 +1399,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     await req(`/api/estimates/${xssEst.id}/mark-sent`, { method: "POST", cookie: cookieA, json: {} });
     await req(`/e/${xssEst.share_token}/approve`, {
       method: "POST",
-      form: { approver_name: "<script>alert(4)</script>" },
+      form: { approver_name: "<script>alert(4)</script>" , esign_acknowledged: "1" },
     });
     const xssAccepted = await req(`/estimates/${xssEst.id}/accepted`, { cookie: cookieA });
     assert.match(xssAccepted.text, /&lt;script&gt;alert\(4\)&lt;\/script&gt;/);
@@ -1446,7 +1446,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       await Promise.all([
         req(`/e/${estimate.share_token}/approve`, {
           method: "POST",
-          form: { approver_name: "Race Customer", content_version: versionMatch[1] },
+          form: { approver_name: "Race Customer", content_version: versionMatch[1] , esign_acknowledged: "1" },
         }),
         req(`/api/estimates/${estimate.id}`, {
           method: "PATCH",
@@ -1514,7 +1514,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     });
     const stale = await req(`/e/${estimate.share_token}/approve`, {
       method: "POST",
-      form: { approver_name: "Stale Customer", content_version: versionMatch[1] },
+      form: { approver_name: "Stale Customer", content_version: versionMatch[1] , esign_acknowledged: "1" },
     });
     assert.equal(stale.status, 409);
     assert.match(stale.text, /changed/);
@@ -1540,7 +1540,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     const estimate = created.json().estimate;
     assert.equal(estimate.total_cents, 11000);
     await req(`/api/estimates/${estimate.id}/mark-sent`, { method: "POST", cookie, json: {} });
-    await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Balance Customer" } });
+    await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Balance Customer" , esign_acknowledged: "1" } });
     const converted = await req(`/api/estimates/${estimate.id}/convert`, { method: "POST", cookie, json: {} });
     assert.equal(converted.status, 201);
     const invoicePage = await req(`/invoices/${converted.json().invoice.id}`, { cookie });
@@ -1689,7 +1689,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
 
     const approveExpired = await req(`/e/${estimate.share_token}/approve`, {
       method: "POST",
-      form: { approver_name: "Expiry Customer" },
+      form: { approver_name: "Expiry Customer" , esign_acknowledged: "1" },
     });
     assert.equal(approveExpired.status, 400);
     assert.match(approveExpired.text, /expired/);
@@ -1714,7 +1714,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.doesNotMatch(reopened.text, /expired after/);
     const approved = await req(`/e/${estimate.share_token}/approve`, {
       method: "POST",
-      form: { approver_name: "Expiry Customer" },
+      form: { approver_name: "Expiry Customer" , esign_acknowledged: "1" },
     });
     assert.equal(approved.status, 200);
     const accepted = await req(`/api/estimates/${estimate.id}`, { cookie });
@@ -1737,7 +1737,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       assert.doesNotMatch(openPage.text, /expired after/);
       const openApprove = await req(`/e/${openEst.share_token}/approve`, {
         method: "POST",
-        form: { approver_name: "Boundary Customer" },
+        form: { approver_name: "Boundary Customer" , esign_acknowledged: "1" },
       });
       assert.equal(openApprove.status, 200);
     }
@@ -1759,7 +1759,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.doesNotMatch(pastPage.text, /Approve estimate/);
     const pastApprove = await req(`/e/${pastEst.share_token}/approve`, {
       method: "POST",
-      form: { approver_name: "Past Customer" },
+      form: { approver_name: "Past Customer" , esign_acknowledged: "1" },
     });
     assert.equal(pastApprove.status, 400);
 
@@ -1841,7 +1841,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       assert.doesNotMatch(eastPage.text, /No time zone is set/);
       const eastApprove = await req(`/e/${eastLate.share_token}/approve`, {
         method: "POST",
-        form: { approver_name: "East Late Customer" },
+        form: { approver_name: "East Late Customer" , esign_acknowledged: "1" },
       });
       assert.equal(eastApprove.status, 400);
       const eastChange = await req(`/e/${eastLate.share_token}/request-changes`, {
@@ -1862,7 +1862,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       assert.doesNotMatch(unsetPage.text, /expired after/);
       const unsetApprove = await req(`/e/${unsetOpen.share_token}/approve`, {
         method: "POST",
-        form: { approver_name: "Unset Customer" },
+        form: { approver_name: "Unset Customer" , esign_acknowledged: "1" },
       });
       assert.equal(unsetApprove.status, 200);
     });
@@ -1887,7 +1887,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       assert.match(unsetOwner.text, /href="\/settings">Choose a time zone in Settings/);
       const unsetApprove = await req(`/e/${unsetLate.share_token}/approve`, {
         method: "POST",
-        form: { approver_name: "Unset Late Customer" },
+        form: { approver_name: "Unset Late Customer" , esign_acknowledged: "1" },
       });
       assert.equal(unsetApprove.status, 400);
       const unsetChange = await req(`/e/${unsetLate.share_token}/request-changes`, {
@@ -1967,7 +1967,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       assert.match(owner.text, /stays open through the end of that day in every US time zone/);
       const approve = await req(`/e/${estimate.share_token}/approve`, {
         method: "POST",
-        form: { approver_name: "Legacy Customer" },
+        form: { approver_name: "Legacy Customer" , esign_acknowledged: "1" },
       });
       assert.equal(approve.status, 200);
     });
@@ -1989,7 +1989,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     });
     const unusedEst = unusedInvoiceSetup.json().estimate;
     await req(`/api/estimates/${unusedEst.id}/mark-sent`, { method: "POST", cookie, json: {} });
-    await req(`/e/${unusedEst.share_token}/approve`, { method: "POST", form: { approver_name: "No Methods Customer" } });
+    await req(`/e/${unusedEst.share_token}/approve`, { method: "POST", form: { approver_name: "No Methods Customer" , esign_acknowledged: "1" } });
     const unusedConverted = await req(`/api/estimates/${unusedEst.id}/convert`, { method: "POST", cookie, json: {} });
     const unusedInvoice = unusedConverted.json().invoice;
     const unusedPublic = await req(`/i/${unusedInvoice.share_token}`);
@@ -2053,7 +2053,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     });
     const estimate = created.json().estimate;
     await req(`/api/estimates/${estimate.id}/mark-sent`, { method: "POST", cookie, json: {} });
-    await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Pay Customer" } });
+    await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Pay Customer" , esign_acknowledged: "1" } });
     const converted = await req(`/api/estimates/${estimate.id}/convert`, { method: "POST", cookie, json: {} });
     assert.equal(converted.status, 201);
     const invoice = converted.json().invoice;
@@ -2121,7 +2121,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
 
     const approve = await req(`/e/${estimate.share_token}/approve`, {
       method: "POST",
-      form: { approver_name: "Decline Customer" },
+      form: { approver_name: "Decline Customer" , esign_acknowledged: "1" },
     });
     assert.equal(approve.status, 400);
 
@@ -2211,7 +2211,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     const customer = await req(`/e/${estimate.share_token}`);
     assert.match(customer.text, /noindex/);
     assert.match(customer.headers.get("x-robots-tag") || "", /noindex/);
-    await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Index Customer" } });
+    await req(`/e/${estimate.share_token}/approve`, { method: "POST", form: { approver_name: "Index Customer" , esign_acknowledged: "1" } });
     const converted = await req(`/api/estimates/${estimate.id}/convert`, { method: "POST", cookie, json: {} });
     const invoice = converted.json().invoice;
     const publicInv = await req(`/i/${invoice.share_token}`);
@@ -2536,7 +2536,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.doesNotMatch(pub.text, /pat\.lee@example\.com/);
     assert.doesNotMatch(pub.text, /5125550199/);
 
-    const approve = await req(`/e/${token}/approve`, { method: "POST", form: { approver_name: "Pat Lee" } });
+    const approve = await req(`/e/${token}/approve`, { method: "POST", form: { approver_name: "Pat Lee" , esign_acknowledged: "1" } });
     assert.equal(approve.status, 200);
     const converted = await req(`/api/estimates/${id}/convert`, { method: "POST", cookie, json: {} });
     assert.equal(converted.status, 201);

@@ -314,6 +314,7 @@ export function submittedFormValues(body) {
     valid_until: str(body.valid_until),
     tax_percent: str(body.tax_percent),
     deposit: str(body.deposit),
+    esignature_enabled: body.esignature_enabled,
     items: extractFormItems(body).map((it) => ({
       description: str(it.description),
       qty: str(it.qty),

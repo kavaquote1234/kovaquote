@@ -24,6 +24,12 @@ import {
 import { renderQrSvg } from "../lib/qr.js";
 import { buildSendPayloads, MESSAGE_PLACEHOLDERS, parseMessageSettings, renderCustomerMessage } from "../lib/messages.js";
 import { ESTIMATE_STATUSES, invoiceBalanceCents } from "../lib/store.js";
+import {
+  DEFAULT_ACKNOWLEDGMENT_TEXT,
+  formatDeltaCents,
+  formatDiffItemSummary,
+  parseBoolFlag,
+} from "../lib/revisions.js";
 import { escapeHtml } from "../lib/security.js";
 import {
   approvalRecordLine,
@@ -596,7 +602,11 @@ export function renderEstimateBuilderPage({ user, estimate, savedItems, error, s
       <a href="/" class="back-link">${icon("arrowLeft", "icon icon-sm")} All work</a>
       <h1>${isEdit ? `Edit estimate #${estimate.doc_number}` : "New estimate"}</h1>
       <p class="page-lead">Autosave is on. Totals are calculated on the server.</p>
-      ${estimate?.status === "accepted" || estimate?.changed_after_approval ? `<p class="page-lead">Saving changes keeps the old approval record and asks the customer to approve the new version.</p>` : ""}
+      ${
+        estimate?.status === "accepted" || estimate?.changed_after_approval
+          ? `<div class="banner banner-amber">Mid-job revision — saving changes keeps the exact same customer link. Your previous approval copy stays saved, and the customer can review and approve these updates on the same link.</div>`
+          : ""
+      }
       ${estimate?.status === "declined" ? `<p class="page-lead">Saving reopens this declined estimate as a draft. Mark it sent again when it is ready.</p>` : ""}
     </div>
     ${usageBanner(usage)}
@@ -620,6 +630,21 @@ export function renderEstimateBuilderPage({ user, estimate, savedItems, error, s
         <div class="field"><label for="valid_until">Valid until</label>${validUntilField(src.valid_until || "")}</div>
         <div class="field"><label for="tax_percent">Tax %</label><input id="tax_percent" name="tax_percent" inputmode="decimal" value="${escapeHtml(src.tax_percent != null ? src.tax_percent : estimate ? formatTaxPercent(estimate.tax_rate_bps) : "")}"></div>
         <div class="field"><label for="deposit">Deposit</label><input id="deposit" name="deposit" inputmode="decimal" value="${escapeHtml(depositFieldValue(src, estimate))}"><p class="page-lead">Check your state's rules on deposits.</p></div>
+        <div class="field esign-toggle-field">
+          <input type="hidden" name="esignature_enabled" value="0">
+          <label class="toggle-item">
+            <input type="checkbox" id="esignature_enabled" name="esignature_enabled" value="1"${
+              parseBoolFlag(
+                submitted?.esignature_enabled,
+                estimate ? estimate.esignature_enabled !== false : user?.esignature_default !== false,
+              )
+                ? " checked"
+                : ""
+            }>
+            <span>Require customer e-signature &amp; no-charge acknowledgment</span>
+          </label>
+          <p class="page-lead">When enabled, the customer types their full name (with an optional drawn signature) and confirms they understand the scope, pricing, and that they are not being charged now.</p>
+        </div>
       </section>
       <section class="card send-card" data-send-form>
         <h2 class="card-title">Send estimate</h2>
@@ -706,6 +731,69 @@ function approvalBlock(doc, { acceptedHref, historyHrefBase }) {
     ${line && (doc.status === "accepted" || doc.status === "invoiced" || latest) ? `<p class="approval-line">${escapeHtml(line)}</p>` : ""}
     ${latest ? `<p><a href="${escapeHtml(acceptedHref)}">View accepted version</a></p>` : ""}
     ${history && (doc.approval_records || []).length > 1 ? `<div class="approval-history"><p class="page-lead">Approval record history</p><ul>${history}</ul></div>` : ""}`;
+}
+
+function renderChangeDiffCard(diff, { heading = "Changes since last approval", subtext = "" } = {}) {
+  if (!diff || !diff.has_changes) return "";
+  const addedHtml = (diff.added || [])
+    .map(
+      (it) => `<li class="diff-row diff-added"><span class="diff-badge diff-badge-add">Added</span><div class="diff-row-body"><strong>${escapeHtml(it.description)}</strong><span class="diff-row-meta num">${escapeHtml(formatDiffItemSummary(it))}</span></div></li>`,
+    )
+    .join("");
+  const removedHtml = (diff.removed || [])
+    .map(
+      (it) => `<li class="diff-row diff-removed"><span class="diff-badge diff-badge-remove">Removed</span><div class="diff-row-body"><strong>${escapeHtml(it.description)}</strong><span class="diff-row-meta num">${escapeHtml(formatDiffItemSummary(it))}</span></div></li>`,
+    )
+    .join("");
+  const editedHtml = (diff.edited || [])
+    .map(
+      (ed) => `<li class="diff-row diff-edited"><span class="diff-badge diff-badge-edit">Edited</span><div class="diff-row-body"><strong>${escapeHtml(ed.description)}</strong><span class="diff-row-meta num">${escapeHtml(formatDiffItemSummary(ed.before))} → ${escapeHtml(formatDiffItemSummary(ed.after))}</span></div></li>`,
+    )
+    .join("");
+  const fieldsHtml = (diff.field_changes || [])
+    .map(
+      (fc) => `<li class="diff-row diff-edited"><span class="diff-badge diff-badge-edit">Updated</span><div class="diff-row-body"><strong>${escapeHtml(fc.label)}</strong><span class="diff-row-meta">${escapeHtml(fc.before || "—")} → ${escapeHtml(fc.after || "—")}</span></div></li>`,
+    )
+    .join("");
+  const deltaClass = diff.delta_cents > 0 ? "diff-delta-up" : diff.delta_cents < 0 ? "diff-delta-down" : "";
+  return `<section class="card diff-card" aria-label="${escapeHtml(heading)}">
+    <h2 class="card-title">${escapeHtml(heading)}</h2>
+    ${subtext ? `<p class="page-lead">${escapeHtml(subtext)}</p>` : ""}
+    ${addedHtml || removedHtml || editedHtml || fieldsHtml ? `<ul class="diff-list">${addedHtml}${editedHtml}${removedHtml}${fieldsHtml}</ul>` : ""}
+    <div class="diff-totals">
+      <div><span>Previous approved total</span><span class="num">${formatCents(diff.previous_total_cents || 0)}</span></div>
+      <div><span>Updated total</span><strong class="num">${formatCents(diff.new_total_cents || 0)}</strong></div>
+      <div class="diff-net-row"><span>Net change</span><strong class="num ${deltaClass}">${escapeHtml(formatDeltaCents(diff.delta_cents || 0))}</strong></div>
+    </div>
+  </section>`;
+}
+
+function approvalCopiesSection(estimate) {
+  const records = estimate.approval_records || [];
+  if (!records.length) return "";
+  const rows = records
+    .map((record, idx) => {
+      const typeLabel = record.approval_type === "change_order" ? "Mid-job change approval" : "Initial quote approval";
+      const rev = record.revision || 1;
+      const totalCents = record.snapshot?.total_cents;
+      return `<div class="approval-copy-row">
+        <div class="approval-copy-info">
+          <div class="approval-copy-title">
+            <strong>${escapeHtml(typeLabel)} — Rev ${escapeHtml(String(rev))}</strong>
+            ${idx === 0 ? `<span class="approval-chip approval-chip-latest">Latest</span>` : ""}
+            ${record.esignature_used ? `<span class="approval-chip approval-chip-signed">E-signed</span>` : ""}
+          </div>
+          <div class="approval-copy-meta">${escapeHtml(approvalRecordLine(record))}${totalCents != null ? ` · <span class="num">${formatCents(totalCents)}</span>` : ""}</div>
+        </div>
+        <a href="/estimates/${estimate.id}/approvals/${record.id}" class="btn btn-secondary">View / Print proof copy</a>
+      </div>`;
+    })
+    .join("");
+  return `<section class="card approval-copies-card" aria-labelledby="approval-copies-title">
+    <h2 class="card-title" id="approval-copies-title">Approval copies &amp; signatures</h2>
+    <p class="page-lead">Every initial approval and mid-job change approval is saved permanently as its own proof copy.</p>
+    <div class="approval-copies-list">${rows}</div>
+  </section>`;
 }
 
 function totalsBlock(doc, label, { invoice = false } = {}) {
@@ -974,7 +1062,7 @@ export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, send
     <div class="page-head">
       <a href="/" class="back-link">${icon("arrowLeft", "icon icon-sm")} All work</a>
       <h1>Estimate #${estimate.doc_number}</h1>
-      <div>${statusPill(estimate.status)}</div>
+      <div class="status-meta-row">${statusPill(estimate.status)}${estimate.revision > 1 ? ` <span class="rev-pill">Rev ${escapeHtml(String(estimate.revision))}</span>` : ""}</div>
     </div>
     ${sendEstimateCard({ user, estimate, shareUrl, channel, canSend })}
     ${notice ? `<div class="banner banner-green" role="status">${escapeHtml(notice)}</div>` : ""}
@@ -982,7 +1070,15 @@ export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, send
     ${expiredEstimateBanner(estimate, { owner: true, source: user })}
     ${estimate.status === "changes_requested" ? `<div class="banner banner-amber">Customer asked for changes: ${escapeHtml(estimate.change_request_note)}</div>` : ""}
     ${estimate.status === "declined" ? `<div class="banner banner-amber">Customer declined this estimate.${estimate.decline_note ? ` ${escapeHtml(estimate.decline_note)}` : ""} Edit it to reopen as a draft.</div>` : ""}
-    ${approvalBlock(estimate, { acceptedHref: `/estimates/${estimate.id}/accepted`, historyHrefBase: `/estimates/${estimate.id}/accepted` })}
+    ${approvalBlock(estimate, { acceptedHref: `/estimates/${estimate.id}/accepted`, historyHrefBase: `/estimates/${estimate.id}/approvals` })}
+    ${
+      estimate.changed_after_approval && estimate.pending_diff
+        ? renderChangeDiffCard(estimate.pending_diff, {
+            heading: "Mid-job changes awaiting approval",
+            subtext: "Your customer link stays the same—they can review and approve these updates right on the existing link.",
+          })
+        : ""
+    }
     <article class="doc-card">
       <div class="doc-kicker">${escapeHtml(user.business_name)}</div>
       <h2>${escapeHtml(estimate.job_title || "Estimate")}</h2>
@@ -1004,7 +1100,19 @@ export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, send
         : ""
     }
     <div class="btn-stack">
-      ${estimate.status === "draft" || estimate.status === "changes_requested" || estimate.status === "accepted" || estimate.status === "sent" || estimate.status === "declined" ? `<a href="/estimates/${estimate.id}/edit" class="btn btn-secondary btn-full">Edit estimate</a>` : ""}
+      ${
+        estimate.status === "draft" ||
+        estimate.status === "changes_requested" ||
+        estimate.status === "accepted" ||
+        estimate.status === "sent" ||
+        estimate.status === "declined"
+          ? `<a href="/estimates/${estimate.id}/edit" class="btn btn-secondary btn-full">${
+              estimate.status === "accepted" || estimate.changed_after_approval
+                ? "Edit quote / add changes"
+                : "Edit estimate"
+            }</a>`
+          : ""
+      }
       ${
         canMarkSent
           ? `<form method="POST" action="/estimates/${estimate.id}/send"><button class="btn btn-primary btn-full" type="submit">Mark as sent</button></form>`
@@ -1019,6 +1127,7 @@ export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, send
       ${estimate.status === "accepted" ? `<form method="POST" action="/estimates/${estimate.id}/convert"><button class="btn btn-primary btn-full" type="submit">Turn into invoice</button></form>` : ""}
       <button type="button" class="btn btn-secondary btn-full" data-print>${icon("printer")}<span>Print or save PDF</span></button>
     </div>
+    ${approvalCopiesSection(estimate)}
     <section class="card quote-manage" aria-labelledby="quote-manage-title">
       <h2 class="card-title" id="quote-manage-title">Stage</h2>
       ${
@@ -1118,7 +1227,7 @@ export function renderPublicEstimatePage({ doc, message, error }) {
   const body = `
     <article class="doc-card public-doc">
       <div class="doc-kicker">${escapeHtml(doc.business_name)}</div>
-      <div class="doc-meta">Estimate #${doc.doc_number} · ${escapeHtml(STATUS_LABELS[doc.status] || doc.status)}</div>
+      <div class="doc-meta">Estimate #${doc.doc_number}${doc.revision > 1 ? ` · Rev ${escapeHtml(String(doc.revision))}` : ""} · ${escapeHtml(STATUS_LABELS[doc.status] || doc.status)}</div>
       <h1>${escapeHtml(doc.job_title || "Estimate")}</h1>
       <p>Prepared for ${escapeHtml(doc.customer_name || "Customer")}</p>
       ${customerDetailsBlock(doc, { phone: false })}
@@ -1128,6 +1237,14 @@ export function renderPublicEstimatePage({ doc, message, error }) {
       ${doc.status === "changes_requested" && doc.change_request_note ? `<div class="banner banner-amber">You asked for changes: ${escapeHtml(doc.change_request_note)}</div>` : ""}
       ${declined ? `<div class="banner banner-amber">You declined this estimate.${doc.decline_note ? ` ${escapeHtml(doc.decline_note)}` : ""}</div>` : ""}
       ${approvalBlock(doc, { acceptedHref: `/e/${doc.share_token}/accepted`, historyHrefBase: `/e/${doc.share_token}/accepted` })}
+      ${
+        doc.changed_after_approval && doc.pending_diff
+          ? renderChangeDiffCard(doc.pending_diff, {
+              heading: "Updated during job — changes since your last approval",
+              subtext: "Review the updates below along with the full updated quote. You can approve right on this same link.",
+            })
+          : ""
+      }
       ${renderDocumentLines(doc.items)}
       ${totalsBlock(doc, "Total")}
       ${validUntilLine(doc.valid_until, doc)}
@@ -1139,10 +1256,37 @@ export function renderPublicEstimatePage({ doc, message, error }) {
         : declined
           ? `<p class="center-note">This estimate is declined. Ask the business if you want an updated estimate.</p>`
         : canRespond
-          ? `<form method="POST" action="/e/${escapeHtml(doc.share_token)}/approve" class="btn-stack">
+          ? `<form method="POST" action="/e/${escapeHtml(doc.share_token)}/approve" class="card esign-card btn-stack" data-approval-form>
+            <h2 class="card-title">${doc.changed_after_approval ? "Approve updated changes" : "Approve estimate"}</h2>
             <input type="hidden" name="content_version" value="${escapeHtml(doc.content_version || "")}">
-            <div class="field"><label for="approver_name">Your name</label><input id="approver_name" name="approver_name" maxlength="120" value="${escapeHtml(doc.customer_name || "")}"></div>
-            <button class="btn btn-primary btn-full" type="submit">Approve estimate</button>
+            ${
+              doc.esignature_enabled !== false
+                ? `<div class="field">
+                    <label for="approver_name">Full name (typed e-signature)</label>
+                    <input id="approver_name" name="approver_name" maxlength="120" required value="${escapeHtml(doc.customer_name || "")}" placeholder="Type your full name" data-sig-name>
+                  </div>
+                  <div class="sig-preview-wrap" aria-live="polite">
+                    <span class="sig-preview-label">Signature preview</span>
+                    <div class="sig-preview" data-sig-preview>${escapeHtml(doc.customer_name || "")}</div>
+                  </div>
+                  <div class="field">
+                    <div class="sig-pad-head">
+                      <label>Draw signature (optional)</label>
+                      <button type="button" class="btn btn-secondary btn-sm" data-sig-clear>Clear</button>
+                    </div>
+                    <div class="sig-pad-wrap">
+                      <canvas class="sig-canvas" width="560" height="160" data-sig-pad aria-label="Draw your signature"></canvas>
+                    </div>
+                    <input type="hidden" name="signature_drawn" value="" data-sig-input>
+                  </div>
+                  <label class="esign-ack">
+                    <input type="checkbox" name="esign_acknowledged" value="1" required>
+                    <span>${escapeHtml(DEFAULT_ACKNOWLEDGMENT_TEXT)}</span>
+                  </label>
+                  <button class="btn btn-primary btn-full" type="submit">${doc.changed_after_approval ? "Sign &amp; approve changes" : "Sign &amp; approve estimate"}</button>`
+                : `<div class="field"><label for="approver_name">Your name</label><input id="approver_name" name="approver_name" maxlength="120" value="${escapeHtml(doc.customer_name || "")}"></div>
+                  <button class="btn btn-primary btn-full" type="submit">${doc.changed_after_approval ? "Approve changes" : "Approve estimate"}</button>`
+            }
           </form>
           <form method="POST" action="/e/${escapeHtml(doc.share_token)}/request-changes" class="btn-stack">
             <div class="field"><label for="note">Request changes</label><textarea id="note" name="note" maxlength="1000" required placeholder="What should change?"></textarea></div>
@@ -1377,6 +1521,14 @@ export function renderSettingsPage({ user, savedItems, message, error, recoveryC
         ${user.pay_zelle ? `<input type="hidden" name="pay_zelle" value="${escapeHtml(user.pay_zelle)}">` : ""}
         ${user.pay_links && user.pay_links.length ? `<input type="hidden" name="pay_links" value="${escapeHtml(payLinksText(user.pay_links))}">` : ""}
         <div class="field"><label for="timezone">Time zone</label><select id="timezone" name="timezone">${timeZoneOptions(user)}</select><p class="page-lead">${user.timezone_confirmed ? "Valid-until dates end at midnight in this time zone." : "Choose a time zone. This account does not have a confirmed time zone. Until you choose, a valid-until date stays open through the end of that day in every US time zone. Saving other settings leaves the time zone unset."}</p></div>
+        <div class="field esign-toggle-field">
+          <input type="hidden" name="esignature_default" value="0">
+          <label class="toggle-item">
+            <input type="checkbox" id="esignature_default" name="esignature_default" value="1"${user.esignature_default !== false ? " checked" : ""}>
+            <span>Require customer e-signature &amp; approval acknowledgment on new quotes by default</span>
+          </label>
+          <p class="page-lead">You can still turn e-signature on or off for any individual quote.</p>
+        </div>
         <button class="btn btn-primary" type="submit">Save settings</button>
       </form>
     </section>
@@ -1485,37 +1637,89 @@ export function renderAcceptedVersionPage({ user, estimate, record, records, cus
   const doc = {
     ...snapshot,
     items: snapshot.items || [],
-    business_name: user?.business_name || customerDoc?.business_name,
-    doc_number: estimate?.doc_number || customerDoc?.doc_number,
+    business_name: snapshot.business_name || user?.business_name || customerDoc?.business_name,
+    doc_number: snapshot.doc_number || estimate?.doc_number || customerDoc?.doc_number,
   };
+  const approvalTypeLabel =
+    record.approval_type === "change_order" ? "Mid-Job Change Order Approval" : "Initial Quote Approval";
+  const revNum = record.revision || snapshot.revision || 1;
   const history = (records || [])
     .map((item) => {
       const href = user
-        ? `/estimates/${estimate.id}/accepted/${item.id}`
+        ? `/estimates/${estimate.id}/approvals/${item.id}`
         : `/e/${customerDoc.share_token}/accepted/${item.id}`;
-      return `<li><a href="${escapeHtml(href)}">${escapeHtml(approvalRecordLine(item))}</a></li>`;
+      const label = item.approval_type === "change_order" ? "Mid-job change" : "Initial quote";
+      const active = item.id === record.id ? " · viewing" : "";
+      return `<li><a href="${escapeHtml(href)}">${escapeHtml(label)} (Rev ${escapeHtml(String(item.revision || 1))}) — ${escapeHtml(approvalRecordLine(item))}</a>${active}</li>`;
     })
     .join("");
   const body = `
-    <div class="page-head">
-      ${user ? `<a href="/estimates/${estimate.id}" class="back-link">${icon("arrowLeft", "icon icon-sm")} Estimate</a>` : ""}
-      <h1>Approval record</h1>
-      <p class="page-lead">This is the accepted version saved at approval. It is an approval record, not a legal finding.</p>
+    <div class="page-head no-print">
+      ${user ? `<a href="/estimates/${estimate.id}" class="back-link">${icon("arrowLeft", "icon icon-sm")} Back to Estimate #${escapeHtml(String(doc.doc_number || ""))}</a>` : ""}
+      <div class="proof-head-row">
+        <div>
+          <h1>Approval proof copy</h1>
+          <p class="page-lead">Permanent frozen record captured at the exact moment of customer approval.</p>
+        </div>
+        <button type="button" class="btn btn-primary" data-print>${icon("printer")}<span>Print / Save PDF</span></button>
+      </div>
     </div>
-    <p class="approval-line">${escapeHtml(approvalRecordLine(record))}</p>
+    <section class="card proof-meta-card">
+      <div class="proof-meta-grid">
+        <div><span class="proof-meta-label">Approval reference</span><strong>#APR-${escapeHtml(String(record.id))}</strong></div>
+        <div><span class="proof-meta-label">Quote &amp; revision</span><strong>Estimate #${escapeHtml(String(doc.doc_number || ""))} · Rev ${escapeHtml(String(revNum))}</strong></div>
+        <div><span class="proof-meta-label">Approval type</span><strong>${escapeHtml(approvalTypeLabel)}</strong></div>
+        <div><span class="proof-meta-label">Approved</span><strong>${escapeHtml(approvalRecordLine(record))}</strong></div>
+      </div>
+    </section>
+    ${
+      record.approval_type === "change_order" && record.diff
+        ? renderChangeDiffCard(record.diff, {
+            heading: "Approved mid-job changes",
+            subtext: "Changes approved compared to the prior approved version.",
+          })
+        : ""
+    }
     <article class="doc-card">
       <div class="doc-kicker">${escapeHtml(doc.business_name || "")}</div>
-      <div class="doc-meta">Estimate #${escapeHtml(String(doc.doc_number || ""))}</div>
+      <div class="doc-meta">Estimate #${escapeHtml(String(doc.doc_number || ""))} · Rev ${escapeHtml(String(revNum))} · Approved snapshot</div>
       <h2>${escapeHtml(doc.job_title || "Estimate")}</h2>
       <p>Prepared for ${escapeHtml(doc.customer_name || "Customer")}</p>
+      ${customerDetailsBlock(doc, { phone: Boolean(user) })}
       ${renderDocumentLines(doc.items)}
-      ${totalsBlock(doc, "Total")}
+      ${totalsBlock(doc, "Approved total")}
       ${validUntilLine(doc.valid_until, user || customerDoc)}
       ${doc.not_included ? `<p>Not included: ${escapeHtml(doc.not_included)}</p>` : ""}
     </article>
-    ${history ? `<section class="card"><h2 class="card-title">Approval record history</h2><ul>${history}</ul></section>` : ""}`;
-  if (user) return layout({ title: "Approval record", user, activeNav: "estimates", body, narrow: true });
-  return publicLayout({ title: "Approval record", body });
+    <section class="card proof-sig-card">
+      <h2 class="card-title">Signature &amp; approval proof</h2>
+      <div class="proof-sig-row">
+        <div><span class="proof-meta-label">Signed / approved by</span><strong>${escapeHtml(record.approver_name || "")}</strong></div>
+        ${record.signature_typed ? `<div><span class="proof-meta-label">Typed signature</span><div class="sig-preview sig-preview-proof">${escapeHtml(record.signature_typed)}</div></div>` : ""}
+      </div>
+      ${
+        record.signature_drawn
+          ? `<div class="proof-drawn-wrap"><span class="proof-meta-label">Drawn signature</span><img class="proof-sig-img" src="${escapeHtml(record.signature_drawn)}" alt="Customer drawn signature"></div>`
+          : ""
+      }
+      ${
+        record.acknowledgment_text
+          ? `<div class="proof-ack-box"><span class="proof-meta-label">Acknowledgment confirmed</span><p>${escapeHtml(record.acknowledgment_text)}</p></div>`
+          : `<p class="page-lead">E-signature was disabled on this quote; customer confirmed approval by name.</p>`
+      }
+      ${
+        user
+          ? `<div class="proof-audit-meta">
+              <span>Timestamp (UTC): ${escapeHtml(record.approved_at || "")}</span>
+              ${record.signer_ip ? ` · <span>IP: ${escapeHtml(record.signer_ip)}</span>` : ""}
+              ${record.signer_user_agent ? `<div class="proof-ua">Browser: ${escapeHtml(record.signer_user_agent)}</div>` : ""}
+            </div>`
+          : ""
+      }
+    </section>
+    ${history ? `<section class="card no-print"><h2 class="card-title">Approval record history</h2><ul>${history}</ul></section>` : ""}`;
+  if (user) return layout({ title: `Approval Proof #APR-${record.id}`, user, activeNav: "estimates", body, narrow: true });
+  return publicLayout({ title: `Approval Proof #APR-${record.id}`, body });
 }
 
 export function renderNotFoundPage({ user, customer = false } = {}) {

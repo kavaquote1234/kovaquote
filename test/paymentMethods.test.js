@@ -84,7 +84,7 @@ async function createAndConvertInvoice(cookie, customerName = "Alex Homeowner") 
   assert.equal(estRes.status, 201);
   const est = estRes.json().estimate;
   await send(`/api/estimates/${est.id}/mark-sent`, { method: "POST", cookie, json: {} });
-  await send(`/e/${est.share_token}/approve`, { method: "POST", form: { approver_name: customerName } });
+  await send(`/e/${est.share_token}/approve`, { method: "POST", form: { approver_name: customerName , esign_acknowledged: "1" } });
   const invRes = await send(`/api/estimates/${est.id}/convert`, { method: "POST", cookie, json: {} });
   assert.equal(invRes.status, 201);
   return invRes.json().invoice;

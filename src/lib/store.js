@@ -17,6 +17,12 @@ import {
   safeParseCustomPaymentMethods,
 } from "./payments.js";
 import { messageSettingsFromForm, parseMessageSettings } from "./messages.js";
+import {
+  DEFAULT_ACKNOWLEDGMENT_TEXT,
+  computeEstimateDiff,
+  parseBoolFlag,
+  validateSignatureDataUri,
+} from "./revisions.js";
 import { sql, withTransaction } from "./db.js";
 import {
   computeDocumentTotals,
@@ -68,8 +74,19 @@ function safeJsonArray(value) {
   }
 }
 
+function safeJsonObject(value, fallback = null) {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value;
+  if (!value || typeof value !== "string") return fallback;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 const USER_COLUMNS =
-  "id, email, business_name, business_phone, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, payment_methods, next_doc_number, plan, timezone, timezone_confirmed, stripe_customer_id, stripe_subscription_id, utm_source, utm_medium, utm_campaign, referrer_host, created_at";
+  "id, email, business_name, business_phone, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, payment_methods, esignature_default, next_doc_number, plan, timezone, timezone_confirmed, stripe_customer_id, stripe_subscription_id, utm_source, utm_medium, utm_campaign, referrer_host, created_at";
 
 function publicUser(row) {
   if (!row) return null;
@@ -86,6 +103,7 @@ function publicUser(row) {
     pay_zelle: row.pay_zelle || "",
     pay_links: parsePaymentMethods({ links: safeJsonArray(row.pay_links) }).links,
     payment_methods: safeParseCustomPaymentMethods(row.payment_methods),
+    esignature_default: row.esignature_default === undefined || row.esignature_default === null ? true : asBool(row.esignature_default),
     next_doc_number: asInt(row.next_doc_number),
     plan: row.plan || "free",
     timezone: row.timezone || "",
@@ -113,6 +131,9 @@ function mapEstimate(row) {
     total_cents: asInt(row.total_cents),
     deposit_cents: row.deposit_cents == null || row.deposit_cents === "" ? null : asInt(row.deposit_cents),
     changed_after_approval: asBool(row.changed_after_approval),
+    revision: row.revision == null ? 1 : Math.max(1, asInt(row.revision)),
+    esignature_enabled: row.esignature_enabled === undefined || row.esignature_enabled === null ? true : asBool(row.esignature_enabled),
+    pending_diff: safeJsonObject(row.pending_diff_json, null),
     invoice_id: row.invoice_id == null ? null : asInt(row.invoice_id),
     created_at: asIso(row.created_at),
     updated_at: asIso(row.updated_at),
@@ -218,8 +239,18 @@ function mapApprovalRecord(row) {
     estimate_id: asInt(row.estimate_id),
     owner_id: row.owner_id == null ? undefined : asInt(row.owner_id),
     approver_name: row.approver_name,
+    signer_name: row.approver_name,
     approved_at: asIso(row.approved_at),
     timezone: row.timezone || "UTC",
+    revision: row.revision == null ? 1 : Math.max(1, asInt(row.revision)),
+    approval_type: row.approval_type === "change_order" ? "change_order" : "initial",
+    signature_typed: row.signature_typed || "",
+    signature_drawn: row.signature_drawn || null,
+    esignature_used: asBool(row.esignature_used),
+    acknowledgment_text: row.acknowledgment_text || "",
+    signer_ip: row.signer_ip || "",
+    signer_user_agent: row.signer_user_agent || "",
+    diff: safeJsonObject(row.diff_json, null),
     snapshot,
   };
 }
@@ -413,7 +444,7 @@ export async function getUserById(id) {
   return publicUser(rows[0]);
 }
 
-export async function updateUserSettings(userId, { businessName, businessPhone, paymentInstructions, timezone, paymentMethods, customPaymentMethods }) {
+export async function updateUserSettings(userId, { businessName, businessPhone, paymentInstructions, timezone, paymentMethods, customPaymentMethods, esignatureDefault } = {}) {
   const cleanBiz = cleanText(businessName, 120);
   if (!cleanBiz) throw new Error("Business name is required.");
   const cleanZone = String(timezone || "").trim();
@@ -448,6 +479,11 @@ export async function updateUserSettings(userId, { businessName, businessPhone, 
     cleanPay = trimmed || (hasAnyMethods ? "" : "Check, cash, or bank transfer.");
   }
 
+  const nextEsignDefault =
+    esignatureDefault === undefined
+      ? current.esignature_default !== false
+      : parseBoolFlag(esignatureDefault, current.esignature_default !== false);
+
   const payParams = [
     methods.venmo,
     methods.cashapp,
@@ -455,22 +491,23 @@ export async function updateUserSettings(userId, { businessName, businessPhone, 
     methods.zelle,
     JSON.stringify(methods.links),
     JSON.stringify(customItems),
+    nextEsignDefault,
   ];
   if (cleanZone) {
     await sql(
-      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, timezone = $4, timezone_confirmed = TRUE, pay_venmo = $5, pay_cashapp = $6, pay_paypal = $7, pay_zelle = $8, pay_links = $9, payment_methods = $10 WHERE id = $11",
+      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, timezone = $4, timezone_confirmed = TRUE, pay_venmo = $5, pay_cashapp = $6, pay_paypal = $7, pay_zelle = $8, pay_links = $9, payment_methods = $10, esignature_default = $11 WHERE id = $12",
       [cleanBiz, cleanPhone, cleanPay, cleanZone, ...payParams, userId],
     );
   } else if (current.timezone_confirmed) {
     await sql(
-      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, timezone = $4, timezone_confirmed = FALSE, pay_venmo = $5, pay_cashapp = $6, pay_paypal = $7, pay_zelle = $8, pay_links = $9, payment_methods = $10 WHERE id = $11",
+      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, timezone = $4, timezone_confirmed = FALSE, pay_venmo = $5, pay_cashapp = $6, pay_paypal = $7, pay_zelle = $8, pay_links = $9, payment_methods = $10, esignature_default = $11 WHERE id = $12",
       [cleanBiz, cleanPhone, cleanPay, "", ...payParams, userId],
     );
   } else {
     // Already unconfirmed. Saving other settings must not clear a stored zone
     // or change the unset valid-until rule.
     await sql(
-      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, pay_venmo = $4, pay_cashapp = $5, pay_paypal = $6, pay_zelle = $7, pay_links = $8, payment_methods = $9 WHERE id = $10",
+      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, pay_venmo = $4, pay_cashapp = $5, pay_paypal = $6, pay_zelle = $7, pay_links = $8, payment_methods = $9, esignature_default = $10 WHERE id = $11",
       [cleanBiz, cleanPhone, cleanPay, ...payParams, userId],
     );
   }
@@ -574,7 +611,7 @@ export async function getUserBySessionToken(token) {
   if (!token) return null;
   const tokenHash = hashSessionToken(token);
   const rows = await sql(
-    `SELECT u.id, u.email, u.business_name, u.business_phone, u.message_settings, u.payment_instructions, u.pay_venmo, u.pay_cashapp, u.pay_paypal, u.pay_zelle, u.pay_links, u.payment_methods, u.next_doc_number, u.plan, u.timezone, u.timezone_confirmed, u.stripe_customer_id, u.stripe_subscription_id, u.utm_source, u.utm_medium, u.utm_campaign, u.referrer_host, u.created_at, s.expires_at
+    `SELECT u.id, u.email, u.business_name, u.business_phone, u.message_settings, u.payment_instructions, u.pay_venmo, u.pay_cashapp, u.pay_paypal, u.pay_zelle, u.pay_links, u.payment_methods, u.esignature_default, u.next_doc_number, u.plan, u.timezone, u.timezone_confirmed, u.stripe_customer_id, u.stripe_subscription_id, u.utm_source, u.utm_medium, u.utm_campaign, u.referrer_host, u.created_at, s.expires_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1`,
@@ -682,7 +719,9 @@ export async function getEstimateForOwner(ownerId, estimateId) {
 
 async function listApprovalRecordsForOwner(ownerId, estimateId) {
   const rows = await sql(
-    `SELECT id, estimate_id, owner_id, approver_name, approved_at, timezone, snapshot_json
+    `SELECT id, estimate_id, owner_id, approver_name, approved_at, timezone, snapshot_json,
+            revision, approval_type, signature_typed, signature_drawn, esignature_used,
+            acknowledgment_text, signer_ip, signer_user_agent, diff_json
      FROM estimate_approval_records
      WHERE estimate_id = $1 AND owner_id = $2
      ORDER BY approved_at DESC, id DESC`,
@@ -806,13 +845,17 @@ export async function createEstimate(user, payload = {}) {
     const docNumber = asInt(lockedUser.next_doc_number || 1001);
     await tx.sql("UPDATE users SET next_doc_number = $1 WHERE id = $2", [docNumber + 1, user.id]);
     const shareToken = generateShareToken();
+    const esignatureEnabled =
+      payload.esignature_enabled !== undefined
+        ? parseBoolFlag(payload.esignature_enabled, true)
+        : user.esignature_default !== false;
     const inserted = await tx.sql(
       `INSERT INTO estimates (
         owner_id, doc_number, share_token, customer_name, customer_contact,
         job_title, not_included, valid_until, status,
         subtotal_cents, tax_rate_bps, tax_cents, total_cents, deposit_cents,
-        customer_email, job_site
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'draft',$9,$10,$11,$12,$13,$14,$15)
+        customer_email, job_site, revision, esignature_enabled, pending_diff_json
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'draft',$9,$10,$11,$12,$13,$14,$15,1,$16,'')
       RETURNING id`,
       [
         user.id,
@@ -830,6 +873,7 @@ export async function createEstimate(user, payload = {}) {
         depositCents,
         customerEmail,
         jobSite,
+        esignatureEnabled,
       ],
     );
     const estimateId = asInt(inserted[0].id);
@@ -909,15 +953,57 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
         );
       });
 
+    const esignatureEnabled =
+      payload.esignature_enabled !== undefined
+        ? parseBoolFlag(payload.esignature_enabled, existing.esignature_enabled)
+        : existing.esignature_enabled;
+
     let nextStatus = existing.status;
     let approvedAt = existing.approved_at;
     let approvedByName = existing.approved_by_name || "";
     let changedAfterApproval = existing.changed_after_approval;
-    if (existing.status === "accepted" && changed) {
-      nextStatus = "sent";
-      approvedAt = null;
-      approvedByName = "";
-      changedAfterApproval = true;
+    let nextRevision = Math.max(1, asInt(existing.revision || 1));
+    let pendingDiffJson = existing.pending_diff ? JSON.stringify(existing.pending_diff) : "";
+
+    const updatedCandidate = {
+      customer_name: customerName,
+      customer_contact: customerContact,
+      customer_email: customerEmail,
+      job_site: jobSite,
+      job_title: jobTitle,
+      not_included: notIncluded,
+      valid_until: validUntil,
+      subtotal_cents: totals.subtotal_cents,
+      tax_rate_bps: totals.tax_rate_bps,
+      tax_cents: totals.tax_cents,
+      total_cents: totals.total_cents,
+      deposit_cents: depositCents,
+      items: totals.items,
+    };
+
+    if ((existing.status === "accepted" || existing.changed_after_approval) && changed) {
+      const prevApprovalRows = await tx.sql(
+        `SELECT revision, snapshot_json
+         FROM estimate_approval_records
+         WHERE estimate_id = $1 AND owner_id = $2
+         ORDER BY approved_at DESC, id DESC
+         LIMIT 1`,
+        [estimateId, ownerId],
+      );
+      const prevRec = prevApprovalRows[0];
+      const baseSnapshot = prevRec ? safeJsonObject(prevRec.snapshot_json, snapshotFromEstimate(existing)) : snapshotFromEstimate(existing);
+      const prevRecRevision = prevRec ? Math.max(1, asInt(prevRec.revision || 1)) : nextRevision;
+      const diff = computeEstimateDiff(baseSnapshot, updatedCandidate);
+      pendingDiffJson = JSON.stringify(diff);
+      if (existing.status === "accepted") {
+        nextStatus = "sent";
+        approvedAt = null;
+        approvedByName = "";
+        changedAfterApproval = true;
+        nextRevision = Math.max(nextRevision, prevRecRevision) + 1;
+      } else {
+        nextRevision = Math.max(nextRevision, prevRecRevision + 1);
+      }
     }
     if (existing.status === "declined") {
       nextStatus = "draft";
@@ -931,6 +1017,7 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
            decline_note = CASE WHEN $11 = 'draft' THEN '' ELSE decline_note END,
            declined_at = CASE WHEN $11 = 'draft' THEN NULL ELSE declined_at END,
            customer_email = $17, job_site = $18,
+           revision = $19, esignature_enabled = $20, pending_diff_json = $21,
            updated_at = NOW()
        WHERE id = $15 AND owner_id = $16`,
       [
@@ -952,6 +1039,9 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
         ownerId,
         customerEmail,
         jobSite,
+        nextRevision,
+        esignatureEnabled,
+        pendingDiffJson,
       ],
     );
 
@@ -998,7 +1088,8 @@ export async function getPublicEstimateByToken(token) {
     `SELECT e.id, e.doc_number, e.share_token, e.customer_name, e.job_title, e.job_site,
             e.not_included, e.valid_until, e.status,
             e.subtotal_cents, e.tax_rate_bps, e.tax_cents, e.total_cents, e.deposit_cents,
-            e.changed_after_approval, e.decline_note, e.declined_at,
+            e.changed_after_approval, e.revision, e.esignature_enabled, e.pending_diff_json,
+            e.decline_note, e.declined_at,
             e.sent_at, e.approved_at, e.approved_by_name, e.change_request_note, e.change_requested_at,
             u.business_name, u.timezone, u.timezone_confirmed
      FROM estimates e
@@ -1018,7 +1109,7 @@ export async function getPublicEstimateByToken(token) {
     business_name: row.business_name,
     timezone: row.timezone || "",
     timezone_confirmed: asBool(row.timezone_confirmed),
-    approval_records: records.map(({ snapshot, owner_id, estimate_id, ...rest }) => rest),
+    approval_records: records.map(({ snapshot, owner_id, estimate_id, signer_ip, signer_user_agent, signature_drawn, ...rest }) => rest),
     has_approval_record: records.length > 0,
     content_version: estimateContentVersion({ ...publicDoc, items }),
   };
@@ -1026,7 +1117,9 @@ export async function getPublicEstimateByToken(token) {
 
 async function listPublicApprovalRecords(estimateId) {
   const rows = await sql(
-    `SELECT id, estimate_id, approver_name, approved_at, timezone, snapshot_json
+    `SELECT id, estimate_id, approver_name, approved_at, timezone, snapshot_json,
+            revision, approval_type, signature_typed, signature_drawn, esignature_used,
+            acknowledgment_text, diff_json
      FROM estimate_approval_records
      WHERE estimate_id = $1
      ORDER BY approved_at DESC, id DESC`,
@@ -1048,7 +1141,7 @@ export async function getPublicApprovalRecord(token, recordId = null) {
   return { doc, record, records };
 }
 
-export async function approveEstimateByToken(token, approverName = "", contentVersion = "") {
+export async function approveEstimateByToken(token, approverName = "", contentVersion = "", options = {}) {
   const expectedVersion = readContentVersion(contentVersion);
   const outcome = await withTransaction(async (tx) => {
     const rows = await tx.sql("SELECT * FROM estimates WHERE share_token = $1 FOR UPDATE", [token]);
@@ -1058,7 +1151,7 @@ export async function approveEstimateByToken(token, approverName = "", contentVe
     if (row.status === "declined") {
       throw new Error("This estimate was declined. Ask the business to send an updated estimate.");
     }
-    const ownerRows = await tx.sql("SELECT timezone, timezone_confirmed FROM users WHERE id = $1", [row.owner_id]);
+    const ownerRows = await tx.sql("SELECT business_name, timezone, timezone_confirmed FROM users WHERE id = $1", [row.owner_id]);
     if (validUntilHasPassed(row.valid_until, new Date(), expiryTimeZone(ownerRows[0]))) {
       const err = new Error("This estimate has expired. Ask the business to extend the valid-until date.");
       err.statusCode = 400;
@@ -1071,21 +1164,98 @@ export async function approveEstimateByToken(token, approverName = "", contentVe
       err.statusCode = 409;
       throw err;
     }
-    const cleanName = cleanText(approverName, 120) || current.customer_name || "Customer";
-    const snapshot = snapshotFromEstimate(current);
+
+    const esignEnabled = current.esignature_enabled !== false;
+    const rawTyped = options.signatureTyped !== undefined && options.signatureTyped !== ""
+      ? options.signatureTyped
+      : approverName;
+    const cleanTyped = cleanText(rawTyped, 120);
+    const drawnSignature = validateSignatureDataUri(options.signatureDrawn);
+    const acknowledged = parseBoolFlag(options.esignAcknowledged, false);
+
+    if (esignEnabled) {
+      if (!cleanTyped) {
+        const err = new Error("Please type your full name to sign and approve.");
+        err.statusCode = 400;
+        throw err;
+      }
+      if (!acknowledged) {
+        const err = new Error("Please check the acknowledgment box confirming you understand the scope, pricing, and that you are not being charged now.");
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
+    const cleanName = cleanTyped || cleanText(approverName, 120) || current.customer_name || "Customer";
+    const signatureTyped = esignEnabled ? cleanTyped : cleanTyped || "";
+    const acknowledgmentText = esignEnabled ? DEFAULT_ACKNOWLEDGMENT_TEXT : "";
+    const signerIp = cleanText(options.signerIp || "", 80);
+    const signerUserAgent = cleanText(options.signerUserAgent || "", 300);
+
+    const prevRecords = await tx.sql(
+      `SELECT id, revision, snapshot_json
+       FROM estimate_approval_records
+       WHERE estimate_id = $1 AND owner_id = $2
+       ORDER BY approved_at DESC, id DESC
+       LIMIT 1`,
+      [current.id, row.owner_id],
+    );
+    const prevRec = prevRecords[0];
+    const approvalType = prevRec ? "change_order" : "initial";
+    const prevRevision = prevRec ? Math.max(1, asInt(prevRec.revision || 1)) : 0;
+    const recordRevision = prevRec
+      ? Math.max(Math.max(1, asInt(current.revision || 1)), prevRevision + 1)
+      : Math.max(1, asInt(current.revision || 1));
+    let diffJson = "";
+    if (prevRec) {
+      const prevSnap = safeJsonObject(prevRec.snapshot_json, null);
+      if (prevSnap) {
+        diffJson = JSON.stringify(computeEstimateDiff(prevSnap, current));
+      } else if (current.pending_diff) {
+        diffJson = JSON.stringify(current.pending_diff);
+      }
+    }
+
+    const snapshot = {
+      ...snapshotFromEstimate(current),
+      business_name: ownerRows[0]?.business_name || "",
+      doc_number: current.doc_number,
+      customer_email: current.customer_email || "",
+      revision: recordRevision,
+    };
     const approvedAt = nowIso();
     const updated = await tx.sql(
       `UPDATE estimates
-       SET status = 'accepted', approved_at = $1, approved_by_name = $2, changed_after_approval = FALSE, updated_at = NOW()
-       WHERE id = $3 AND status IN ('sent', 'changes_requested')
+       SET status = 'accepted', approved_at = $1, approved_by_name = $2,
+           changed_after_approval = FALSE, pending_diff_json = '', revision = $3, updated_at = NOW()
+       WHERE id = $4 AND status IN ('sent', 'changes_requested')
        RETURNING id, owner_id`,
-      [approvedAt, cleanName, current.id],
+      [approvedAt, cleanName, recordRevision, current.id],
     );
     if (!updated[0]) return { ok: true };
     await tx.sql(
-      `INSERT INTO estimate_approval_records (estimate_id, owner_id, approver_name, approved_at, timezone, snapshot_json)
-       VALUES ($1, $2, $3, $4, 'UTC', $5)`,
-      [current.id, updated[0].owner_id, cleanName, approvedAt, JSON.stringify(snapshot)],
+      `INSERT INTO estimate_approval_records (
+         estimate_id, owner_id, approver_name, approved_at, timezone, snapshot_json,
+         revision, approval_type, signature_typed, signature_drawn, esignature_used,
+         acknowledgment_text, signer_ip, signer_user_agent, diff_json
+       )
+       VALUES ($1, $2, $3, $4, 'UTC', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      [
+        current.id,
+        updated[0].owner_id,
+        cleanName,
+        approvedAt,
+        JSON.stringify(snapshot),
+        recordRevision,
+        approvalType,
+        signatureTyped,
+        drawnSignature,
+        esignEnabled,
+        acknowledgmentText,
+        signerIp,
+        signerUserAgent,
+        diffJson,
+      ],
     );
     return { ok: true };
   });

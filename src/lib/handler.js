@@ -225,6 +225,7 @@ function estimatePayloadFromBody(body) {
     valid_until: body.valid_until,
     tax_percent: body.tax_percent,
     deposit: body.deposit,
+    esignature_enabled: body.esignature_enabled,
     items: extractFormItems(body),
   };
 }
@@ -315,6 +316,7 @@ Allow: /security
 Allow: /status
 Allow: /legal
 Disallow: /e/
+Disallow: /q/
 Disallow: /i/
 Disallow: /thanks/
 Disallow: /settings
@@ -572,7 +574,7 @@ export async function handleRequest(request) {
       return applyHeaders(redirect("/owner/login", ownerHeaders()), request);
     }
 
-    const pubEstMatch = pathname.match(/^\/e\/([A-Za-z0-9_-]{16,64})(?:\/(approve|request-changes|decline|accepted)(?:\/(\d+))?)?$/);
+    const pubEstMatch = pathname.match(/^\/[eq]\/([A-Za-z0-9_-]{16,64})(?:\/(approve|request-changes|decline|accepted)(?:\/(\d+))?)?$/);
     if (pubEstMatch) {
       const [, token, action, recordId] = pubEstMatch;
       if (method === "GET" && !action) {
@@ -604,7 +606,13 @@ export async function handleRequest(request) {
       if (method === "POST" && action === "approve") {
         const body = await readBody(request);
         try {
-          const doc = await approveEstimateByToken(token, body.approver_name || "", body.content_version || "");
+          const doc = await approveEstimateByToken(token, body.approver_name || "", body.content_version || "", {
+            signatureTyped: body.signature_typed,
+            signatureDrawn: body.signature_drawn,
+            esignAcknowledged: body.esign_acknowledged,
+            signerIp: clientIp(request),
+            signerUserAgent: request.headers.get("user-agent") || "",
+          });
           if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
           trackServerEvent(request, { userId: doc.owner_id, eventName: "estimate_approved", path: "/e/:token/approve", label: `#${doc.doc_number}`, metadata: { estimateId: doc.id, totalCents: doc.total_cents } });
           if (wantsJson(request)) return applyHeaders(json({ estimate: doc }), request);
@@ -953,7 +961,7 @@ export async function handleRequest(request) {
       return applyHeaders(redirect("/login", { "set-cookie": sessionCookie("", request, 0) }), request);
     }
 
-    if (pathname.startsWith("/e/") || pathname.startsWith("/i/")) {
+    if (pathname.startsWith("/e/") || pathname.startsWith("/q/") || pathname.startsWith("/i/")) {
       return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
     }
 
@@ -1088,10 +1096,21 @@ export async function handleRequest(request) {
       }
     }
 
-    const apiEstMatch = pathname.match(/^\/api\/estimates\/(\d+)(?:\/(mark-sent|send|convert|delete|status))?$/);
+    const apiEstMatch = pathname.match(/^\/api\/estimates\/(\d+)(?:\/(mark-sent|send|convert|delete|status|approvals)(?:\/(\d+))?)?$/);
     if (apiEstMatch) {
       const estId = Number(apiEstMatch[1]);
       const sub = apiEstMatch[2];
+      const apiRecordId = apiEstMatch[3];
+      if (sub === "approvals" && method === "GET") {
+        const est = await getEstimateForOwner(user.id, estId);
+        if (!est) return applyHeaders(json({ error: "Not found." }, 404), request);
+        if (apiRecordId) {
+          const rec = (est.approval_records || []).find((r) => r.id === Number(apiRecordId));
+          if (!rec) return applyHeaders(json({ error: "Not found." }, 404), request);
+          return applyHeaders(json({ approval: rec }), request);
+        }
+        return applyHeaders(json({ approvals: est.approval_records || [] }), request);
+      }
       if (!sub && method === "GET") {
         const est = await getEstimateForOwner(user.id, estId);
         if (!est) return applyHeaders(json({ error: "Not found." }, 404), request);
@@ -1227,7 +1246,7 @@ export async function handleRequest(request) {
       }
     }
 
-    const estRoute = pathname.match(/^\/estimates\/(\d+)(?:\/(edit|save|convert|send|accepted|delete|status)(?:\/(\d+))?)?$/);
+    const estRoute = pathname.match(/^\/estimates\/(\d+)(?:\/(edit|save|convert|send|accepted|approvals|delete|status)(?:\/(\d+))?)?$/);
     if (estRoute) {
       const estId = Number(estRoute[1]);
       const sub = estRoute[2];
@@ -1250,7 +1269,7 @@ export async function handleRequest(request) {
           request,
         );
       }
-      if (sub === "accepted" && method === "GET") {
+      if ((sub === "accepted" || sub === "approvals") && method === "GET") {
         const found = await getApprovalRecordForOwner(user.id, estId, recordId || null);
         if (!found) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
         return applyHeaders(
@@ -1421,6 +1440,7 @@ export async function handleRequest(request) {
             businessPhone: body.business_phone,
             paymentInstructions: body.payment_instructions,
             timezone: body.timezone,
+            esignatureDefault: body.esignature_default,
             customPaymentMethods: customMethods,
             paymentMethods:
               customMethods === undefined && payKeys.some((key) => Object.prototype.hasOwnProperty.call(body, key))
@@ -1579,7 +1599,7 @@ export async function handleRequest(request) {
       return applyHeaders(json({ error: message }, status), request);
     }
     if (status === 400 || status === 403 || status === 413) {
-      return applyHeaders(html(renderNotFoundPage({ customer: pathname.startsWith("/e/") || pathname.startsWith("/i/") }), status), request);
+      return applyHeaders(html(renderNotFoundPage({ customer: pathname.startsWith("/e/") || pathname.startsWith("/q/") || pathname.startsWith("/i/") }), status), request);
     }
     return applyHeaders(html(renderErrorPage(500), 500), request);
   }

@@ -72,7 +72,7 @@ async function markSent(cookie, id) {
 
 async function approveAndConvert(cookie, est) {
   await markSent(cookie, est.id);
-  const approve = await send(`/e/${est.share_token}/approve`, { method: "POST", form: { approver_name: "Customer" } });
+  const approve = await send(`/e/${est.share_token}/approve`, { method: "POST", form: { approver_name: "Customer" , esign_acknowledged: "1" } });
   assert.equal(approve.status, 200, approve.text);
   const converted = await send(`/api/estimates/${est.id}/convert`, { method: "POST", cookie, json: {} });
   assert.equal(converted.status, 201, converted.text);
