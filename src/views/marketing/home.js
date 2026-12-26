@@ -251,6 +251,7 @@ export function renderHomePage() {
             <p class="limit-body">Add your business phone, write your own payment instructions, and set your time zone so a valid-until date ends at midnight where you work. Export your estimates and invoices to CSV from the same page.</p>
           </div>
         </div>
+        <p class="settings-homescreen">You can also keep KovaQuote on your home screen like a regular app. On iPhone, tap Share in Safari, then Add to Home Screen. On Android, choose Install app or Add to Home screen. No App Store download needed.</p>
       </div>
     </section>
 
