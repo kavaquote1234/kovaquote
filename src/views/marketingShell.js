@@ -223,6 +223,7 @@ export function marketingShell({
   </footer>
 
   <script src="/marketing.js" defer></script>
+  <script src="/analytics.js" defer></script>
 </body>
 </html>`;
 }

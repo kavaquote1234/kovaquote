@@ -262,6 +262,7 @@ export function layout({ title, user, activeNav = "all", body, narrow = false, r
     </div>
   </div>
   <script src="/app.js" defer></script>
+  <script src="/analytics.js" defer></script>
 </body>
 </html>`;
 }
@@ -281,6 +282,7 @@ export function publicLayout({ title, body, robots = "noindex, nofollow" }) {
     </div>
   </main>
   <script src="/app.js" defer></script>
+  <script src="/analytics.js" defer></script>
 </body>
 </html>`;
 }
@@ -294,6 +296,7 @@ export function marketingShell({ title, body, extraClass = "", robots = "", cano
 <body class="mkt-page ${extraClass}">
   ${body}
   <script src="/app.js" defer></script>
+  <script src="/analytics.js" defer></script>
 </body>
 </html>`;
 }

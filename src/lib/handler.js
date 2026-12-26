@@ -15,6 +15,20 @@ import {
 import { formatCentsPlain } from "./money.js";
 import { csvCell, safeEqualStrings } from "./security.js";
 import { checkRateLimit } from "./ratelimit.js";
+import { ingestBeacon, trackServerEvent } from "./analytics.js";
+import {
+  checkOwnerLoginLock,
+  clearOwnerLoginFailures,
+  createOwnerSessionToken,
+  isOwnerAuthenticated,
+  isOwnerConfigured,
+  ownerHeaders,
+  ownerSessionCookie,
+  recordOwnerLoginFailure,
+  verifyOwnerPasscode,
+} from "./ownerAuth.js";
+import { buildOwnerCsv, getOwnerOverview, normalizeRange } from "./ownerData.js";
+import { renderOwnerDashboardPage, renderOwnerLoginPage } from "../views/owner.js";
 import {
   applyHeaders,
   assertSafeWrite,
@@ -129,6 +143,9 @@ function serveStatic(pathname) {
     pathname === "/marketing.css" ||
     pathname === "/marketing.js" ||
     pathname === "/app.js" ||
+    pathname === "/analytics.js" ||
+    pathname === "/owner.js" ||
+    pathname === "/owner.css" ||
     pathname === "/favicon.svg" ||
     pathname === "/favicon.ico" ||
     pathname === "/logo.svg" ||
@@ -249,6 +266,7 @@ async function finishEstimateSave(request, { user, est, body, billingReady }) {
   }
   try {
     await markEstimateSent(user.id, est.id, channel);
+    trackServerEvent(request, { userId: user.id, eventName: "estimate_sent", path: `/estimates/${est.id}`, label: channel, metadata: { estimateId: est.id, via: channel } });
   } catch {
     // Not ready to send yet (missing name, items, or price). The detail page explains what is missing.
   }
@@ -438,12 +456,117 @@ export async function handleRequest(request) {
 
     if (method !== "GET" && method !== "HEAD") assertSafeWrite(request);
 
+    // First-party analytics beacon (public, non-blocking, bot-filtered)
+    if (pathname === "/api/t" && rawMethod === "POST") {
+      const ip = clientIp(request) || "anon";
+      const rl = checkRateLimit(`telemetry:${ip}`, { max: 120, windowMs: 60_000 });
+      if (!rl.allowed) return applyHeaders(json({ ok: false }, 429), request);
+      try {
+        const raw = (await readRawBody(request)).toString("utf8");
+        const payload = raw ? JSON.parse(raw) : null;
+        await ingestBeacon(request, payload, user);
+      } catch {
+        // Never fail on malformed beacon
+      }
+      return applyHeaders(new Response(null, { status: 204, headers: { "cache-control": "no-store" } }), request);
+    }
+
+    // Owner-only private analytics dashboard & API
+    if (pathname === "/owner" || pathname.startsWith("/owner/") || pathname.startsWith("/api/owner/")) {
+      if (!isOwnerConfigured()) {
+        if (pathname.startsWith("/api/owner/")) {
+          return applyHeaders(json({ error: "Owner dashboard is not configured." }, 503, ownerHeaders()), request);
+        }
+        return applyHeaders(
+          html(renderOwnerLoginPage({ error: "Owner dashboard key is not configured on this server.", locked: true }), 503, ownerHeaders()),
+          request,
+        );
+      }
+
+      if (pathname === "/owner/login") {
+        if (method === "GET") {
+          if (isOwnerAuthenticated(request)) {
+            return applyHeaders(redirect("/owner", ownerHeaders()), request);
+          }
+          return applyHeaders(html(renderOwnerLoginPage(), 200, ownerHeaders()), request);
+        }
+        if (method === "POST") {
+          const ip = clientIp(request) || "anon";
+          const lock = checkOwnerLoginLock(ip);
+          if (lock.blocked) {
+            const msg = `Too many failed attempts. Wait ${Math.ceil(lock.retryAfterSeconds / 60)} minute(s) and try again.`;
+            const hdrs = ownerHeaders({ "retry-after": String(lock.retryAfterSeconds) });
+            if (wantsJson(request)) return applyHeaders(json({ error: msg }, 429, hdrs), request);
+            return applyHeaders(html(renderOwnerLoginPage({ error: msg, locked: true }), 429, hdrs), request);
+          }
+          const body = await readBody(request);
+          const candidate = typeof body.passcode === "string" ? body.passcode : "";
+          if (!verifyOwnerPasscode(candidate)) {
+            const fail = recordOwnerLoginFailure(ip);
+            const msg = fail.blocked
+              ? "Too many failed attempts. Locked for 15 minutes."
+              : "Invalid owner passcode.";
+            const status = fail.blocked ? 429 : 401;
+            const hdrs = ownerHeaders(fail.blocked ? { "retry-after": String(fail.retryAfterSeconds) } : {});
+            if (wantsJson(request)) return applyHeaders(json({ error: msg }, status, hdrs), request);
+            return applyHeaders(html(renderOwnerLoginPage({ error: msg, locked: fail.blocked }), status, hdrs), request);
+          }
+          clearOwnerLoginFailures(ip);
+          const token = createOwnerSessionToken();
+          const hdrs = ownerHeaders({ "set-cookie": ownerSessionCookie(token, request) });
+          if (wantsJson(request)) return applyHeaders(json({ ok: true }, 200, hdrs), request);
+          return applyHeaders(redirect("/owner", hdrs), request);
+        }
+      }
+
+      if (pathname === "/owner/logout" && method === "POST") {
+        const hdrs = ownerHeaders({ "set-cookie": ownerSessionCookie("", request, 0) });
+        return applyHeaders(redirect("/owner/login", hdrs), request);
+      }
+
+      if (pathname.startsWith("/api/owner/")) {
+        if (!isOwnerAuthenticated(request)) {
+          return applyHeaders(json({ error: "Unauthorized" }, 401, ownerHeaders()), request);
+        }
+        if (pathname === "/api/owner/overview" && method === "GET") {
+          const data = await getOwnerOverview(url.searchParams.get("range"));
+          return applyHeaders(json(data, 200, ownerHeaders()), request);
+        }
+        if (pathname === "/api/owner/export.csv" && method === "GET") {
+          const range = normalizeRange(url.searchParams.get("range"));
+          const data = await getOwnerOverview(range);
+          const csv = buildOwnerCsv(data);
+          return applyHeaders(
+            new Response(csv, {
+              status: 200,
+              headers: ownerHeaders({
+                "content-type": "text/csv; charset=utf-8",
+                "content-disposition": `attachment; filename="kovaquote-owner-analytics-${range}.csv"`,
+              }),
+            }),
+            request,
+          );
+        }
+        return applyHeaders(json({ error: "Not found." }, 404, ownerHeaders()), request);
+      }
+
+      if (pathname === "/owner" && method === "GET") {
+        if (!isOwnerAuthenticated(request)) {
+          return applyHeaders(redirect("/owner/login", ownerHeaders()), request);
+        }
+        return applyHeaders(html(renderOwnerDashboardPage(), 200, ownerHeaders()), request);
+      }
+
+      return applyHeaders(redirect("/owner/login", ownerHeaders()), request);
+    }
+
     const pubEstMatch = pathname.match(/^\/e\/([A-Za-z0-9_-]{16,64})(?:\/(approve|request-changes|decline|accepted)(?:\/(\d+))?)?$/);
     if (pubEstMatch) {
       const [, token, action, recordId] = pubEstMatch;
       if (method === "GET" && !action) {
         const doc = await getPublicEstimateByToken(token);
         if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+        trackServerEvent(request, { userId: doc.owner_id, eventName: "estimate_public_viewed", path: "/e/:token", label: `#${doc.doc_number}`, metadata: { estimateId: doc.id } });
         return applyHeaders(customerHtml(renderPublicEstimatePage({ doc })), request);
       }
       if (method === "GET" && action === "accepted") {
@@ -471,6 +594,7 @@ export async function handleRequest(request) {
         try {
           const doc = await approveEstimateByToken(token, body.approver_name || "", body.content_version || "");
           if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+          trackServerEvent(request, { userId: doc.owner_id, eventName: "estimate_approved", path: "/e/:token/approve", label: `#${doc.doc_number}`, metadata: { estimateId: doc.id, totalCents: doc.total_cents } });
           if (wantsJson(request)) return applyHeaders(json({ estimate: doc }), request);
           return applyHeaders(customerHtml(renderPublicEstimatePage({ doc, message: "Estimate approved. Thank you!" })), request);
         } catch (err) {
@@ -499,6 +623,7 @@ export async function handleRequest(request) {
         try {
           const doc = await declineEstimateByToken(token, body.note || "");
           if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
+          trackServerEvent(request, { userId: doc.owner_id, eventName: "estimate_declined", path: "/e/:token/decline", label: `#${doc.doc_number}`, metadata: { estimateId: doc.id } });
           if (wantsJson(request)) return applyHeaders(json({ estimate: doc }), request);
           return applyHeaders(customerHtml(renderPublicEstimatePage({ doc, message: "This estimate was declined." })), request);
         } catch (err) {
@@ -663,6 +788,9 @@ export async function handleRequest(request) {
             businessName: body.business_name,
             source: signupSourceFrom(request, url, body),
           });
+          if (created.created && created.user?.id) {
+            trackServerEvent(request, { userId: created.user.id, eventName: "signup_completed", path: "/signup", label: created.user.business_name || "" });
+          }
           const notice = "If this email can be used, the account is ready. Log in to continue.";
           if (wantsJson(request)) return applyHeaders(json({ ok: true, notice }), request);
           if (created.created && created.recoveryCode) {
@@ -732,6 +860,7 @@ export async function handleRequest(request) {
         if (delayKey) await clearLoginFailures(delayKey);
         if (ipKey) await clearLoginFailures(ipKey);
         const sess = await createSession(authed.id);
+        trackServerEvent(request, { userId: authed.id, eventName: "login", path: "/login", label: authed.business_name || "" });
         const headers = { "set-cookie": sessionCookie(sess.token, request) };
         if (wantsJson(request)) return applyHeaders(json({ user: authed }, 200, headers), request);
         return applyHeaders(redirect(next || "/", headers), request);
@@ -862,6 +991,7 @@ export async function handleRequest(request) {
       }
       try {
         const session = await createCheckoutSession({ user, plan: body.plan, request });
+        trackServerEvent(request, { userId: user.id, eventName: "checkout_started", path: "/billing/checkout", label: String(body.plan || ""), metadata: { plan: body.plan } });
         return applyHeaders(redirect(session.url), request);
       } catch (err) {
         if (err.code === "CHECKOUT_UNAVAILABLE" || !billingReady) {
@@ -922,8 +1052,10 @@ export async function handleRequest(request) {
       const body = await readBody(request);
       try {
         const est = await createEstimate(user, body);
+        trackServerEvent(request, { userId: user.id, eventName: "estimate_created", path: "/api/estimates", label: `#${est.doc_number}`, metadata: { estimateId: est.id, totalCents: est.total_cents } });
         return applyHeaders(json({ estimate: est }, 201), request);
       } catch (err) {
+        if (err?.statusCode === 402) trackServerEvent(request, { userId: user.id, eventName: "free_limit_hit", path: "/api/estimates" });
         return applyHeaders(json({ error: err.message, code: err.code || undefined }, err.statusCode || 400), request);
       }
     }
@@ -950,8 +1082,10 @@ export async function handleRequest(request) {
       if ((sub === "mark-sent" || sub === "send") && method === "POST") {
         try {
           const body = await readBody(request);
-          const est = await markEstimateSent(user.id, estId, body.channel ?? body.send_via ?? "");
+          const channel = body.channel ?? body.send_via ?? "";
+          const est = await markEstimateSent(user.id, estId, channel);
           if (!est) return applyHeaders(json({ error: "Not found." }, 404), request);
+          trackServerEvent(request, { userId: user.id, eventName: "estimate_sent", path: pathname, label: est.sent_via || channel || "link", metadata: { estimateId: est.id, via: est.sent_via || channel } });
           return applyHeaders(json({ estimate: est }), request);
         } catch (err) {
           return applyHeaders(json({ error: err.message }, 400), request);
@@ -961,6 +1095,7 @@ export async function handleRequest(request) {
         try {
           const inv = await convertEstimateToInvoice(user.id, estId);
           if (!inv) return applyHeaders(json({ error: "Not found." }, 404), request);
+          trackServerEvent(request, { userId: user.id, eventName: "invoice_created", path: pathname, label: `#${inv.doc_number}`, metadata: { invoiceId: inv.id, totalCents: inv.total_cents } });
           return applyHeaders(json({ invoice: inv }, 201), request);
         } catch (err) {
           return applyHeaders(json({ error: err.message }, 400), request);
@@ -980,6 +1115,7 @@ export async function handleRequest(request) {
       if (sub === "mark-paid" && method === "POST") {
         const inv = await setInvoiceStatus(user.id, invId, "paid");
         if (!inv) return applyHeaders(json({ error: "Not found." }, 404), request);
+        trackServerEvent(request, { userId: user.id, eventName: "invoice_paid", path: pathname, label: `#${inv.doc_number}`, metadata: { invoiceId: inv.id, totalCents: inv.total_cents } });
         return applyHeaders(json({ invoice: inv }), request);
       }
       if (sub === "mark-unpaid" && method === "POST") {
@@ -1005,7 +1141,10 @@ export async function handleRequest(request) {
 
     if (method === "GET" && pathname === "/estimates/new") {
       const usage = await getPlanUsage(user);
-      if (usage.atLimit) return applyHeaders(html(renderLimitPage({ user, usage, billingReady }), 402), request);
+      if (usage.atLimit) {
+        trackServerEvent(request, { userId: user.id, eventName: "free_limit_hit", path: "/estimates/new" });
+        return applyHeaders(html(renderLimitPage({ user, usage, billingReady }), 402), request);
+      }
       const savedItems = await listSavedItems(user.id);
       return applyHeaders(html(renderEstimateBuilderPage({ user, estimate: null, savedItems, usage })), request);
     }
@@ -1014,9 +1153,11 @@ export async function handleRequest(request) {
       const body = await readBody(request);
       try {
         const est = await createEstimate(user, estimatePayloadFromBody(body));
+        trackServerEvent(request, { userId: user.id, eventName: "estimate_created", path: "/estimates/save", label: `#${est.doc_number}`, metadata: { estimateId: est.id, totalCents: est.total_cents } });
         return finishEstimateSave(request, { user, est, body, billingReady });
       } catch (err) {
         if (err.statusCode === 402) {
+          trackServerEvent(request, { userId: user.id, eventName: "free_limit_hit", path: "/estimates/save" });
           const usage = await getPlanUsage(user);
           return applyHeaders(html(renderLimitPage({ user, usage, billingReady }), 402), request);
         }
@@ -1091,8 +1232,10 @@ export async function handleRequest(request) {
       if (sub === "send" && method === "POST") {
         try {
           const body = await readBody(request);
-          const est = await markEstimateSent(user.id, estId, body.channel ?? body.send_via ?? "");
+          const channel = body.channel ?? body.send_via ?? "";
+          const est = await markEstimateSent(user.id, estId, channel);
           if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          trackServerEvent(request, { userId: user.id, eventName: "estimate_sent", path: pathname, label: est.sent_via || channel || "link", metadata: { estimateId: est.id, via: est.sent_via || channel } });
           return applyHeaders(redirect(`/estimates/${est.id}`), request);
         } catch (err) {
           const est = await getEstimateForOwner(user.id, estId);
@@ -1104,6 +1247,7 @@ export async function handleRequest(request) {
         try {
           const inv = await convertEstimateToInvoice(user.id, estId);
           if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          trackServerEvent(request, { userId: user.id, eventName: "invoice_created", path: pathname, label: `#${inv.doc_number}`, metadata: { invoiceId: inv.id, totalCents: inv.total_cents } });
           return applyHeaders(redirect(`/invoices/${inv.id}`), request);
         } catch (err) {
           const est = await getEstimateForOwner(user.id, estId);
@@ -1125,6 +1269,7 @@ export async function handleRequest(request) {
       if (sub === "mark-paid" && method === "POST") {
         const inv = await setInvoiceStatus(user.id, invId, "paid");
         if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        trackServerEvent(request, { userId: user.id, eventName: "invoice_paid", path: pathname, label: `#${inv.doc_number}`, metadata: { invoiceId: inv.id, totalCents: inv.total_cents } });
         return applyHeaders(redirect(`/invoices/${inv.id}`), request);
       }
       if (sub === "mark-unpaid" && method === "POST") {

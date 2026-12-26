@@ -9,6 +9,7 @@ import {
   isHostedProduction,
 } from "./config.js";
 import { sql } from "./db.js";
+import { trackServerEvent } from "./analytics.js";
 
 const STRIPE_API_VERSION = "2026-12-16.endive";
 const priceCache = { monthly: "", yearly: "" };
@@ -316,7 +317,7 @@ async function findUserByStripe({ customerId, subscriptionId, userId }) {
   return null;
 }
 
-async function setUserBilling(userId, { plan, customerId, subscriptionId }) {
+async function setUserBilling(userId, { plan, customerId, subscriptionId }, previousPlan = "") {
   await sql(
     `UPDATE users
      SET plan = $1,
@@ -325,6 +326,13 @@ async function setUserBilling(userId, { plan, customerId, subscriptionId }) {
      WHERE id = $4`,
     [plan, customerId || "", subscriptionId || "", userId],
   );
+  if (plan === "monthly" || plan === "yearly") {
+    if (previousPlan !== plan) {
+      trackServerEvent(null, { userId, eventName: "subscription_activated", path: "/api/stripe/webhook", label: plan, metadata: { plan, subscriptionId } });
+    }
+  } else if (plan === "free" && (previousPlan === "monthly" || previousPlan === "yearly")) {
+    trackServerEvent(null, { userId, eventName: "subscription_canceled", path: "/api/stripe/webhook", label: previousPlan, metadata: { previousPlan } });
+  }
 }
 
 function subscriptionPrice(subscription) {
@@ -359,7 +367,7 @@ async function applySubscription(subscription, fallbackUserId = "") {
     plan: nextPlan,
     customerId,
     subscriptionId: nextPlan === "free" ? "" : subscription.id,
-  });
+  }, user.plan);
   return { ok: true };
 }
 
