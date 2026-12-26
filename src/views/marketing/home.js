@@ -226,6 +226,34 @@ export function renderHomePage() {
       </div>
     </section>
 
+    <section class="band band-paper settings-band" aria-labelledby="settings-heading">
+      <div class="container">
+        <div class="settings-head">
+          <p class="eyebrow">Settings</p>
+          <h2 id="settings-heading" class="display-h2">Works out of the box. Tweak it when you want.</h2>
+          <p class="settings-lead">Nothing in Settings is required to send your first quote. When you want things set up your way, it is all in one place.</p>
+        </div>
+        <div class="limits-grid settings-grid">
+          <div class="limit-item">
+            <h3 class="limit-title">Your customer messages</h3>
+            <p class="limit-body">Keep the standard text and email, or write your own once and use it every time. Texts and emails are set separately, and you choose what each one shows: price, job site, estimate or invoice number, valid-until or due date, business phone, job title or notes, and the link.</p>
+          </div>
+          <div class="limit-item">
+            <h3 class="limit-title">Send from the app you use</h3>
+            <p class="limit-body">On any estimate or invoice, send through iMessage, Android Messages, Messenger, WhatsApp, or email, or copy the message. You can also change the wording for just that one send.</p>
+          </div>
+          <div class="limit-item">
+            <h3 class="limit-title">Saved prices</h3>
+            <p class="limit-body">Save the prices you use again and again, with a unit like hr or sq ft, and add them to the next estimate without retyping.</p>
+          </div>
+          <div class="limit-item">
+            <h3 class="limit-title">Your business details</h3>
+            <p class="limit-body">Add your business phone, write your own payment instructions, and set your time zone so a valid-until date ends at midnight where you work. Export your estimates and invoices to CSV from the same page.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="band band-raised close-band" aria-labelledby="close-heading">
       <div class="container">
         <div class="close-inner">
