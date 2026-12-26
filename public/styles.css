@@ -693,3 +693,84 @@ h2 { font-size: clamp(28px, 4vw, 42px); line-height: 1.05; }
 .btn-danger { background: #8a1f16; color: #fff; border-color: #8a1f16; }
 .btn-danger:hover { background: #6f1811; }
 @media (max-width: 560px) { .sort-form { margin-left: 0; width: 100%; } .sort-form select { flex: 1; max-width: none; } }
+
+/* Customizable payment methods, links, and QR codes */
+.pay-instructions-line { margin-top: 14px; }
+.pay-methods-heading { margin: 0 0 6px; }
+.pay-method-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfaf7;
+}
+.pay-method-main { flex: 1 1 auto; min-width: 0; display: grid; gap: 6px; }
+.pay-method-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.pay-method-label { font-weight: 800; color: var(--ink); font-size: 15px; }
+.pay-method-btn { text-decoration: none; white-space: nowrap; }
+.pay-method-note-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.pay-method-note { color: var(--ink); font-size: 14px; overflow-wrap: anywhere; }
+.pay-method-url-row { font-size: 13px; }
+.pay-method-url { color: var(--muted); overflow-wrap: anywhere; text-decoration: underline; }
+.pay-qr-wrap {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.pay-qr-svg { width: 96px; height: 96px; display: block; }
+.pay-qr-caption { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: 0.02em; }
+.pay-qr-preview-badge {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px dashed var(--pine);
+  color: var(--pine);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.pay-preset-bar { margin-top: 6px; }
+.pay-editor-list { display: grid; gap: 12px; margin: 12px 0; }
+.pay-editor-item {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: #fbfaf7;
+}
+.pay-editor-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.pay-editor-item-title { font-size: 15px; color: var(--ink); }
+.pay-editor-item-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.pay-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pay-qr-controls { margin-top: 8px; display: grid; gap: 8px; }
+.pay-qr-url-field { margin-bottom: 0; }
+.pay-save-row { margin-top: 14px; }
+.pay-empty-note { margin-top: 4px; }
+@media (max-width: 600px) {
+  .pay-editor-grid { grid-template-columns: 1fr; }
+  .pay-method-card { flex-direction: column; }
+  .pay-qr-wrap { align-self: flex-start; }
+}
+@media print {
+  .pay-method-card { break-inside: avoid; background: #fff; }
+  .pay-method-btn { border: 1px solid #141817; color: #141817; background: #fff; }
+  .pay-qr-svg { width: 92px; height: 92px; }
+}

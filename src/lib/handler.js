@@ -13,6 +13,7 @@ import {
   webhookConfigured,
 } from "./billing.js";
 import { formatCentsPlain } from "./money.js";
+import { getEffectivePaymentItems, paymentMethodsFromUser } from "./payments.js";
 import { csvCell, safeEqualStrings } from "./security.js";
 import { checkRateLimit } from "./ratelimit.js";
 import { ingestBeacon, trackServerEvent } from "./analytics.js";
@@ -89,6 +90,7 @@ import {
   signupSourceCounts,
   updateEstimate,
   updateMessageSettings,
+  updatePaymentSettings,
   updateUserSettings,
 } from "./store.js";
 import { normalizeWorkspaceSort } from "../views/pages.js";
@@ -1373,6 +1375,36 @@ export async function handleRequest(request) {
       }
     }
 
+    function extractPaymentMethodsFromBody(body) {
+      if (!body || typeof body !== "object") return undefined;
+      if (Object.prototype.hasOwnProperty.call(body, "payment_methods")) {
+        return body.payment_methods;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, "payment_methods_json")) {
+        return body.payment_methods_json;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, "pm_label")) {
+        const labels = submittedFormValues(body.pm_label);
+        const ids = submittedFormValues(body.pm_id);
+        const types = submittedFormValues(body.pm_type);
+        const urls = submittedFormValues(body.pm_url);
+        const qrUrls = submittedFormValues(body.pm_qr_url);
+        const qrFlags = submittedFormValues(body.pm_qr_enabled);
+        const notes = submittedFormValues(body.pm_instructions);
+        return labels.map((label, i) => ({
+          id: ids[i] || "",
+          type: types[i] || "custom",
+          label,
+          url: urls[i] || "",
+          qr_url: qrUrls[i] || "",
+          qr_enabled: qrFlags[i] === "1" || qrFlags[i] === "true" || qrFlags[i] === "on",
+          instructions: notes[i] || "",
+          enabled: true,
+        }));
+      }
+      return undefined;
+    }
+
     if (pathname === "/settings") {
       if (method === "GET") {
         const savedItems = await listSavedItems(user.id);
@@ -1383,20 +1415,23 @@ export async function handleRequest(request) {
         const body = await readBody(request);
         try {
           const payKeys = ["pay_venmo", "pay_cashapp", "pay_paypal", "pay_zelle", "pay_links"];
+          const customMethods = extractPaymentMethodsFromBody(body);
           const updated = await updateUserSettings(user.id, {
             businessName: body.business_name,
             businessPhone: body.business_phone,
             paymentInstructions: body.payment_instructions,
             timezone: body.timezone,
-            paymentMethods: payKeys.some((key) => Object.prototype.hasOwnProperty.call(body, key))
-              ? {
-                  pay_venmo: body.pay_venmo,
-                  pay_cashapp: body.pay_cashapp,
-                  pay_paypal: body.pay_paypal,
-                  pay_zelle: body.pay_zelle,
-                  pay_links: body.pay_links,
-                }
-              : undefined,
+            customPaymentMethods: customMethods,
+            paymentMethods:
+              customMethods === undefined && payKeys.some((key) => Object.prototype.hasOwnProperty.call(body, key))
+                ? {
+                    pay_venmo: body.pay_venmo,
+                    pay_cashapp: body.pay_cashapp,
+                    pay_paypal: body.pay_paypal,
+                    pay_zelle: body.pay_zelle,
+                    pay_links: body.pay_links,
+                  }
+                : undefined,
           });
           const savedItems = await listSavedItems(user.id);
           return applyHeaders(html(renderSettingsPage({ user: updated, savedItems, billingReady, message: "Settings saved." })), request);
@@ -1404,6 +1439,57 @@ export async function handleRequest(request) {
           const savedItems = await listSavedItems(user.id);
           return applyHeaders(html(renderSettingsPage({ user, savedItems, billingReady, error: err.message }), 400), request);
         }
+      }
+    }
+
+    if (pathname === "/api/settings/payments") {
+      if (method === "GET") {
+        return applyHeaders(
+          json({
+            payment_instructions: user.payment_instructions,
+            payment_methods: getEffectivePaymentItems(paymentMethodsFromUser(user), { includeDisabled: true }),
+          }),
+          request,
+        );
+      }
+      if (method === "POST" || method === "PATCH" || method === "PUT") {
+        const body = await readBody(request);
+        try {
+          const updated = await updatePaymentSettings(user.id, {
+            paymentInstructions: body.payment_instructions,
+            paymentMethods: extractPaymentMethodsFromBody(body),
+          });
+          return applyHeaders(
+            json({
+              payment_instructions: updated.payment_instructions,
+              payment_methods: updated.payment_methods,
+            }),
+            request,
+          );
+        } catch (err) {
+          return applyHeaders(json({ error: err.message }, 400), request);
+        }
+      }
+    }
+
+    if (pathname === "/settings/payments" && method === "POST") {
+      const body = await readBody(request);
+      try {
+        const updated = await updatePaymentSettings(user.id, {
+          paymentInstructions: body.payment_instructions,
+          paymentMethods: extractPaymentMethodsFromBody(body) ?? [],
+        });
+        const savedItems = await listSavedItems(user.id);
+        return applyHeaders(
+          html(renderSettingsPage({ user: updated, savedItems, billingReady, message: "Payment settings saved." })),
+          request,
+        );
+      } catch (err) {
+        const savedItems = await listSavedItems(user.id);
+        return applyHeaders(
+          html(renderSettingsPage({ user, savedItems, billingReady, error: err.message }), 400),
+          request,
+        );
       }
     }
 

@@ -770,6 +770,344 @@
     updateMessagePreviews();
   }
 
+  const paySettingsRoot = document.querySelector("[data-payment-settings]");
+  if (paySettingsRoot) {
+    const payForm = paySettingsRoot.querySelector("[data-payment-form]");
+    const payList = paySettingsRoot.querySelector("[data-payment-list]");
+    const payJsonInput = paySettingsRoot.querySelector("[data-payment-json]");
+    const payEmptyNote = paySettingsRoot.querySelector("[data-payment-empty]");
+    const payInstructionsEl = paySettingsRoot.querySelector("[data-payment-instructions]");
+    const payPreviewBody = paySettingsRoot.querySelector("[data-payment-preview-body]");
+
+    let presets = [];
+    try {
+      presets = JSON.parse(paySettingsRoot.getAttribute("data-payment-presets") || "[]");
+    } catch {
+      presets = [];
+    }
+
+    function presetFor(type) {
+      return presets.find((p) => p.type === type) || presets[presets.length - 1] || {
+        type: "custom",
+        label: "Custom method",
+        urlPlaceholder: "https://... (optional)",
+        qrPlaceholder: "Optional separate QR link",
+        instructionsPlaceholder: "Handle, email, phone, or instructions",
+        qrDefault: false,
+      };
+    }
+
+    function safePreviewUrl(raw) {
+      const val = String(raw || "").trim();
+      if (!val || /javascript:|data:|vbscript:/i.test(val)) return "";
+      let candidate = val;
+      if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate)) {
+        if (candidate.includes(":") || !/^[^\s/]+\.[^\s]+$/.test(candidate)) return "";
+        candidate = "https://" + candidate;
+      }
+      try {
+        const parsed = new URL(candidate);
+        if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || !parsed.hostname.includes(".")) return "";
+        return parsed.toString();
+      } catch {
+        return "";
+      }
+    }
+
+    function readItemsFromDom() {
+      const rows = Array.from(payList.querySelectorAll("[data-pay-item]"));
+      return rows.map((row, idx) => {
+        const get = (field) => row.querySelector(`[data-pay-field="${field}"]`);
+        const label = (get("label")?.value || "").trim();
+        const url = (get("url")?.value || "").trim();
+        const qrUrl = (get("qr_url")?.value || "").trim();
+        const instructions = (get("instructions")?.value || "").trim();
+        const qrEnabled = Boolean(get("qr_enabled")?.checked);
+        return {
+          id: row.getAttribute("data-pay-id") || `pm_${idx + 1}`,
+          type: row.getAttribute("data-pay-type") || "custom",
+          label,
+          url,
+          qr_enabled: qrEnabled,
+          qr_url: qrUrl,
+          instructions,
+          enabled: true,
+          order: idx,
+        };
+      });
+    }
+
+    function refreshControlsAndPreview() {
+      const rows = Array.from(payList.querySelectorAll("[data-pay-item]"));
+      if (payEmptyNote) payEmptyNote.hidden = rows.length > 0;
+      rows.forEach((row, idx) => {
+        const upBtn = row.querySelector('[data-pay-move="up"]');
+        const downBtn = row.querySelector('[data-pay-move="down"]');
+        if (upBtn) upBtn.disabled = idx === 0;
+        if (downBtn) downBtn.disabled = idx === rows.length - 1;
+        const titleEl = row.querySelector("[data-pay-title]");
+        const labelInput = row.querySelector('[data-pay-field="label"]');
+        if (titleEl && labelInput) {
+          titleEl.textContent = labelInput.value.trim() || presetFor(row.getAttribute("data-pay-type")).label;
+        }
+        const qrCheck = row.querySelector('[data-pay-field="qr_enabled"]');
+        const qrWrap = row.querySelector("[data-pay-qr-wrap]");
+        const qrUrlInput = row.querySelector('[data-pay-field="qr_url"]');
+        if (qrWrap && qrCheck) {
+          qrWrap.hidden = !qrCheck.checked && !(qrUrlInput && qrUrlInput.value.trim());
+        }
+      });
+
+      const items = readItemsFromDom();
+      if (payJsonInput) payJsonInput.value = JSON.stringify(items);
+
+      if (payPreviewBody) {
+        payPreviewBody.textContent = "";
+        const generalText = (payInstructionsEl?.value || "").trim();
+        if (generalText) {
+          const p = document.createElement("p");
+          p.className = "pay-instructions-line";
+          const strong = document.createElement("strong");
+          strong.textContent = "How to pay: ";
+          p.appendChild(strong);
+          p.appendChild(document.createTextNode(generalText));
+          payPreviewBody.appendChild(p);
+        }
+
+        const visibleItems = items.filter((item) => item.label || item.url || item.instructions);
+        if (visibleItems.length) {
+          const wrap = document.createElement("div");
+          wrap.className = "pay-methods";
+          const heading = document.createElement("p");
+          heading.className = "pay-methods-heading";
+          const hs = document.createElement("strong");
+          hs.textContent = "Ways to pay";
+          heading.appendChild(hs);
+          wrap.appendChild(heading);
+
+          visibleItems.forEach((item) => {
+            const card = document.createElement("div");
+            card.className = "pay-method pay-method-card";
+            const main = document.createElement("div");
+            main.className = "pay-method-main";
+
+            const head = document.createElement("div");
+            head.className = "pay-method-head";
+            const lbl = document.createElement("span");
+            lbl.className = "pay-method-label";
+            lbl.textContent = item.label || "Payment method";
+            head.appendChild(lbl);
+
+            const href = safePreviewUrl(item.url);
+            if (href) {
+              const btn = document.createElement("span");
+              btn.className = "btn btn-primary btn-sm pay-method-btn";
+              const text = /^pay\b/i.test(item.label)
+                ? item.label
+                : (item.type === "venmo" || item.type === "cashapp" || item.type === "paypal")
+                  ? "Pay with " + item.label
+                  : "Open " + (item.label || "Link");
+              btn.textContent = text + " \u2192";
+              head.appendChild(btn);
+            }
+            main.appendChild(head);
+
+            if (item.instructions) {
+              const noteRow = document.createElement("div");
+              noteRow.className = "pay-method-note-row";
+              const noteSpan = document.createElement("span");
+              noteSpan.className = "pay-method-note";
+              noteSpan.textContent = item.instructions;
+              noteRow.appendChild(noteSpan);
+              main.appendChild(noteRow);
+            } else if (href) {
+              const urlRow = document.createElement("div");
+              urlRow.className = "pay-method-url-row";
+              const urlSpan = document.createElement("span");
+              urlSpan.className = "pay-method-url";
+              urlSpan.textContent = href;
+              urlRow.appendChild(urlSpan);
+              main.appendChild(urlRow);
+            }
+
+            card.appendChild(main);
+            const qrTarget = item.qr_enabled ? (safePreviewUrl(item.qr_url) || href) : "";
+            if (qrTarget) {
+              const qrBadge = document.createElement("div");
+              qrBadge.className = "pay-qr-preview-badge";
+              qrBadge.textContent = "QR code on invoice";
+              card.appendChild(qrBadge);
+            }
+            wrap.appendChild(card);
+          });
+          payPreviewBody.appendChild(wrap);
+        }
+
+        if (!generalText && !visibleItems.length) {
+          const emptyP = document.createElement("p");
+          emptyP.className = "muted";
+          emptyP.textContent = "Add payment methods or plain-text instructions above to preview.";
+          payPreviewBody.appendChild(emptyP);
+        }
+      }
+    }
+
+    function createMethodRow(type) {
+      const preset = presetFor(type);
+      const id = "pm_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+      const item = document.createElement("div");
+      item.className = "pay-editor-item";
+      item.setAttribute("data-pay-item", "");
+      item.setAttribute("data-pay-id", id);
+      item.setAttribute("data-pay-type", preset.type);
+
+      const makeHidden = (name, value) => {
+        const inp = document.createElement("input");
+        inp.type = "hidden";
+        inp.name = name;
+        inp.value = value;
+        return inp;
+      };
+      item.appendChild(makeHidden("pm_id", id));
+      item.appendChild(makeHidden("pm_type", preset.type));
+
+      const head = document.createElement("div");
+      head.className = "pay-editor-item-head";
+      const title = document.createElement("strong");
+      title.className = "pay-editor-item-title";
+      title.setAttribute("data-pay-title", "");
+      title.textContent = preset.label;
+      const actions = document.createElement("div");
+      actions.className = "pay-editor-item-actions";
+
+      const mkBtn = (text, attr, val) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn btn-secondary btn-sm";
+        b.setAttribute(attr, val);
+        b.textContent = text;
+        return b;
+      };
+      actions.appendChild(mkBtn("Up", "data-pay-move", "up"));
+      actions.appendChild(mkBtn("Down", "data-pay-move", "down"));
+      actions.appendChild(mkBtn("Remove", "data-pay-remove", ""));
+      head.appendChild(title);
+      head.appendChild(actions);
+      item.appendChild(head);
+
+      const grid = document.createElement("div");
+      grid.className = "pay-editor-grid";
+
+      const mkField = (labelText, inputType, name, field, value, placeholder, maxLen, required) => {
+        const wrap = document.createElement("div");
+        wrap.className = "field";
+        const lbl = document.createElement("label");
+        lbl.textContent = labelText;
+        const inp = document.createElement("input");
+        inp.type = inputType;
+        inp.name = name;
+        inp.maxLength = maxLen;
+        inp.value = value;
+        inp.placeholder = placeholder;
+        inp.setAttribute("data-pay-field", field);
+        if (required) inp.required = true;
+        wrap.appendChild(lbl);
+        wrap.appendChild(inp);
+        return { wrap, inp };
+      };
+
+      const labelF = mkField("Label", "text", "pm_label", "label", preset.type === "custom" ? "" : preset.label, preset.label, 80, true);
+      const urlF = mkField("Payment link (optional)", "url", "pm_url", "url", "", preset.urlPlaceholder, 500, false);
+      grid.appendChild(labelF.wrap);
+      grid.appendChild(urlF.wrap);
+      item.appendChild(grid);
+
+      const noteF = mkField("Text instructions or handle (optional)", "text", "pm_instructions", "instructions", "", preset.instructionsPlaceholder, 400, false);
+      item.appendChild(noteF.wrap);
+
+      const qrControls = document.createElement("div");
+      qrControls.className = "pay-qr-controls";
+      const qrLabel = document.createElement("label");
+      qrLabel.className = "toggle-item";
+      const qrCheck = document.createElement("input");
+      qrCheck.type = "checkbox";
+      qrCheck.name = "pm_qr_enabled";
+      qrCheck.value = "1";
+      qrCheck.checked = Boolean(preset.qrDefault);
+      qrCheck.setAttribute("data-pay-field", "qr_enabled");
+      const qrSpan = document.createElement("span");
+      qrSpan.textContent = "Show scannable QR code on invoices";
+      qrLabel.appendChild(qrCheck);
+      qrLabel.appendChild(qrSpan);
+      qrControls.appendChild(qrLabel);
+
+      const qrUrlF = mkField(
+        "Custom QR link (optional — defaults to the payment link above)",
+        "url",
+        "pm_qr_url",
+        "qr_url",
+        "",
+        preset.qrPlaceholder || "https://...",
+        500,
+        false,
+      );
+      qrUrlF.wrap.classList.add("pay-qr-url-field");
+      qrUrlF.wrap.setAttribute("data-pay-qr-wrap", "");
+      qrUrlF.wrap.hidden = !qrCheck.checked;
+      qrControls.appendChild(qrUrlF.wrap);
+      item.appendChild(qrControls);
+
+      payList.appendChild(item);
+      refreshControlsAndPreview();
+      if (preset.type === "custom") {
+        labelF.inp.focus();
+      } else if (preset.type === "zelle" || preset.type === "check" || preset.type === "cash" || preset.type === "bank") {
+        noteF.inp.focus();
+      } else {
+        urlF.inp.focus();
+      }
+    }
+
+    paySettingsRoot.querySelectorAll("[data-pay-add]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const currentCount = payList.querySelectorAll("[data-pay-item]").length;
+        if (currentCount >= 12) return;
+        createMethodRow(btn.getAttribute("data-pay-add") || "custom");
+      });
+    });
+
+    payList.addEventListener("click", (e) => {
+      const target = e.target;
+      if (!(target instanceof HTMLElement)) return;
+      const row = target.closest("[data-pay-item]");
+      if (!row) return;
+      if (target.hasAttribute("data-pay-remove")) {
+        row.remove();
+        refreshControlsAndPreview();
+        return;
+      }
+      const dir = target.getAttribute("data-pay-move");
+      if (dir === "up" && row.previousElementSibling) {
+        payList.insertBefore(row, row.previousElementSibling);
+        refreshControlsAndPreview();
+      } else if (dir === "down" && row.nextElementSibling) {
+        payList.insertBefore(row.nextElementSibling, row);
+        refreshControlsAndPreview();
+      }
+    });
+
+    payList.addEventListener("input", refreshControlsAndPreview);
+    payList.addEventListener("change", refreshControlsAndPreview);
+    if (payInstructionsEl) payInstructionsEl.addEventListener("input", refreshControlsAndPreview);
+    if (payForm) {
+      payForm.addEventListener("submit", () => {
+        if (payJsonInput) payJsonInput.value = JSON.stringify(readItemsFromDom());
+      });
+    }
+
+    refreshControlsAndPreview();
+  }
+
   function formatMoney(cents) {
     const n = Number(cents) || 0;
     return "$" + (n / 100).toFixed(2);

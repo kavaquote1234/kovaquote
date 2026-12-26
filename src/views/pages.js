@@ -13,7 +13,15 @@ import {
 } from "../lib/config.js";
 import { BUSINESS_TIME_ZONES, estimateApprovalOpen, expiryTimeZone, normalizeTimeZone, validUntilHasPassed, validUntilZoneNote } from "../lib/dates.js";
 import { formatCents, formatCentsPlain, formatQuantityLabel, formatTaxPercent } from "../lib/money.js";
-import { hasPaymentMethods, parsePaymentMethods, paymentMethodsFromUser, payLinksText } from "../lib/payments.js";
+import {
+  getEffectivePaymentItems,
+  hasPaymentMethods,
+  PAYMENT_METHOD_PRESETS,
+  paymentMethodsFromUser,
+  payLinksText,
+  safePaymentHref,
+} from "../lib/payments.js";
+import { renderQrSvg } from "../lib/qr.js";
 import { buildSendPayloads, MESSAGE_PLACEHOLDERS, parseMessageSettings, renderCustomerMessage } from "../lib/messages.js";
 import { ESTIMATE_STATUSES, invoiceBalanceCents } from "../lib/store.js";
 import { escapeHtml } from "../lib/security.js";
@@ -730,31 +738,47 @@ function safeHttpsHref(value) {
   }
 }
 
+function paymentButtonLabel(item) {
+  const label = String(item.label || "Pay").trim();
+  if (/^pay\b/i.test(label)) return label;
+  if (item.type === "venmo" || item.type === "cashapp" || item.type === "paypal") {
+    return `Pay with ${label}`;
+  }
+  return `Open ${label}`;
+}
+
+function paymentInstructionsLine(instructions) {
+  const text = String(instructions || "").trim();
+  if (!text) return "";
+  return `<p class="pay-instructions-line"><strong>How to pay:</strong> ${escapeHtml(text)}</p>`;
+}
+
 function paymentMethodsBlock(methods) {
-  const parsed = parsePaymentMethods(methods);
-  if (!hasPaymentMethods(parsed)) return "";
-  const rows = [];
-  if (parsed.venmo) {
-    const href = `https://venmo.com/u/${encodeURIComponent(parsed.venmo)}`;
-    rows.push(`<div class="pay-method"><span>Venmo</span><a href="${escapeHtml(href)}">@${escapeHtml(parsed.venmo)}</a><button type="button" class="btn btn-secondary btn-sm" data-copy-text="${escapeHtml(parsed.venmo)}">Copy</button></div>`);
+  const items = getEffectivePaymentItems(methods);
+  if (!items.length) return "";
+  const cards = [];
+  for (const item of items) {
+    const href = safePaymentHref(item.url);
+    const qrTarget = item.qr_enabled ? safePaymentHref(item.qr_url) || href : "";
+    const note = String(item.instructions || "").trim();
+    const copyValue = note || href;
+    const qrSvg = qrTarget
+      ? renderQrSvg(qrTarget, { label: `Scan to pay with ${item.label}`, className: "pay-qr-svg" })
+      : "";
+    cards.push(`<div class="pay-method pay-method-card">
+      <div class="pay-method-main">
+        <div class="pay-method-head">
+          <span class="pay-method-label">${escapeHtml(item.label)}</span>
+          ${href ? `<a class="btn btn-primary btn-sm pay-method-btn" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(paymentButtonLabel(item))} &rarr;</a>` : ""}
+        </div>
+        ${note ? `<div class="pay-method-note-row"><span class="pay-method-note">${escapeHtml(note)}</span><button type="button" class="btn btn-secondary btn-sm" data-copy-text="${escapeHtml(copyValue)}">Copy</button></div>` : ""}
+        ${href && !note ? `<div class="pay-method-url-row"><a class="pay-method-url" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(href)}</a></div>` : ""}
+      </div>
+      ${qrSvg ? `<div class="pay-qr-wrap">${qrSvg}<span class="pay-qr-caption">Scan to pay</span></div>` : ""}
+    </div>`);
   }
-  if (parsed.cashapp) {
-    const href = `https://cash.app/$${encodeURIComponent(parsed.cashapp)}`;
-    rows.push(`<div class="pay-method"><span>Cash App</span><a href="${escapeHtml(href)}">$${escapeHtml(parsed.cashapp)}</a><button type="button" class="btn btn-secondary btn-sm" data-copy-text="$${escapeHtml(parsed.cashapp)}">Copy</button></div>`);
-  }
-  if (parsed.paypal) {
-    const href = safeHttpsHref(parsed.paypal);
-    if (href) rows.push(`<div class="pay-method"><span>PayPal</span><a href="${escapeHtml(href)}">${escapeHtml(href)}</a></div>`);
-  }
-  if (parsed.zelle) {
-    rows.push(`<div class="pay-method"><span>Zelle</span><span>${escapeHtml(parsed.zelle)}</span><button type="button" class="btn btn-secondary btn-sm" data-copy-text="${escapeHtml(parsed.zelle)}">Copy</button></div>`);
-  }
-  for (const link of parsed.links) {
-    const href = safeHttpsHref(link);
-    if (href) rows.push(`<div class="pay-method"><span>Payment link</span><a href="${escapeHtml(href)}">${escapeHtml(href)}</a></div>`);
-  }
-  if (!rows.length) return "";
-  return `<div class="pay-methods"><p><strong>Ways to pay</strong></p>${rows.join("")}</div>`;
+  if (!cards.length) return "";
+  return `<div class="pay-methods"><p class="pay-methods-heading"><strong>Ways to pay</strong></p>${cards.join("")}</div>`;
 }
 
 function expiredEstimateBanner(estimate, { owner = false, source } = {}) {
@@ -1069,7 +1093,7 @@ export function renderInvoicePage({ user, invoice, baseUrl }) {
       ${customerDetailsBlock(invoice)}
       ${renderDocumentLines(invoice.items)}
       ${totalsBlock(invoice, paid ? "Total paid" : "Amount due", { invoice: true })}
-      <p><strong>How to pay:</strong> ${escapeHtml(invoice.payment_instructions)}</p>
+      ${paymentInstructionsLine(invoice.payment_instructions)}
       ${paymentMethodsBlock(invoice.payment_methods)}
       <p class="pay-note">Your customer pays you directly. You mark the invoice paid. KovaQuote does not collect this payment.</p>
     </article>
@@ -1147,7 +1171,7 @@ export function renderPublicInvoicePage({ doc }) {
       ${paid ? `<div class="banner banner-green">Paid on ${escapeHtml(formatShortDate(doc.paid_at))}. Thank you!</div>` : invoiceDueBanner(doc)}
       ${renderDocumentLines(doc.items)}
       ${totalsBlock(doc, paid ? "Total paid" : "Amount due", { invoice: true })}
-      <p><strong>How to pay:</strong> ${escapeHtml(doc.payment_instructions)}</p>
+      ${paymentInstructionsLine(doc.payment_instructions)}
       ${paymentMethodsBlock(doc.payment_methods)}
     </article>
     <button type="button" class="btn btn-secondary btn-full" data-print>Print or save PDF</button>
@@ -1249,6 +1273,88 @@ function renderMessageSettingsCard(user) {
     </section>`;
 }
 
+function renderPaymentMethodEditorRow(item, index, total) {
+  const preset = PAYMENT_METHOD_PRESETS.find((p) => p.type === item.type) || PAYMENT_METHOD_PRESETS[PAYMENT_METHOD_PRESETS.length - 1];
+  const qrChecked = item.qr_enabled ? " checked" : "";
+  const qrDetailsHidden = item.qr_enabled || item.qr_url ? "" : " hidden";
+  return `<div class="pay-editor-item" data-pay-item data-pay-id="${escapeHtml(item.id || `pm_${index + 1}`)}" data-pay-type="${escapeHtml(item.type || "custom")}">
+    <input type="hidden" name="pm_id" value="${escapeHtml(item.id || `pm_${index + 1}`)}">
+    <input type="hidden" name="pm_type" value="${escapeHtml(item.type || "custom")}">
+    <div class="pay-editor-item-head">
+      <strong class="pay-editor-item-title" data-pay-title>${escapeHtml(item.label || preset.label)}</strong>
+      <div class="pay-editor-item-actions">
+        <button type="button" class="btn btn-secondary btn-sm" data-pay-move="up"${index === 0 ? " disabled" : ""}>Up</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-pay-move="down"${index === total - 1 ? " disabled" : ""}>Down</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-pay-remove>Remove</button>
+      </div>
+    </div>
+    <div class="pay-editor-grid">
+      <div class="field">
+        <label>Label</label>
+        <input type="text" name="pm_label" maxlength="80" required value="${escapeHtml(item.label || "")}" placeholder="${escapeHtml(preset.label)}" data-pay-field="label">
+      </div>
+      <div class="field">
+        <label>Payment link (optional)</label>
+        <input type="url" name="pm_url" maxlength="500" value="${escapeHtml(item.url || "")}" placeholder="${escapeHtml(preset.urlPlaceholder)}" data-pay-field="url">
+      </div>
+    </div>
+    <div class="field">
+      <label>Text instructions or handle (optional)</label>
+      <input type="text" name="pm_instructions" maxlength="400" value="${escapeHtml(item.instructions || "")}" placeholder="${escapeHtml(preset.instructionsPlaceholder)}" data-pay-field="instructions">
+    </div>
+    <div class="pay-qr-controls">
+      <label class="toggle-item">
+        <input type="checkbox" name="pm_qr_enabled" value="1"${qrChecked} data-pay-field="qr_enabled">
+        <span>Show scannable QR code on invoices</span>
+      </label>
+      <div class="field pay-qr-url-field"${qrDetailsHidden} data-pay-qr-wrap>
+        <label>Custom QR link (optional — defaults to the payment link above)</label>
+        <input type="url" name="pm_qr_url" maxlength="500" value="${escapeHtml(item.qr_url || "")}" placeholder="${escapeHtml(preset.qrPlaceholder || "https://...")}" data-pay-field="qr_url">
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderPaymentSettingsCard(user) {
+  const effectiveItems = getEffectivePaymentItems(paymentMethodsFromUser(user), { includeDisabled: true });
+  const presetButtons = PAYMENT_METHOD_PRESETS.map(
+    (p) => `<button type="button" class="token-pill" data-pay-add="${escapeHtml(p.type)}">+ ${escapeHtml(p.label)}</button>`,
+  ).join("");
+  const rowsHtml = effectiveItems.map((item, idx) => renderPaymentMethodEditorRow(item, idx, effectiveItems.length)).join("");
+  const serializedItems = JSON.stringify(effectiveItems);
+  const presetsJson = JSON.stringify(PAYMENT_METHOD_PRESETS);
+  return `<section class="card" id="payment-methods" data-payment-settings data-payment-presets="${escapeHtml(presetsJson)}">
+      <h2 class="card-title">How customers can pay you</h2>
+      <p class="page-lead">Add links to payment sites (Venmo, Cash App, PayPal, Stripe, Square, QuickBooks), scannable QR codes, or plain-text instructions. Customers pay you directly—KovaQuote takes 0% and does not collect cards or bank details.</p>
+      <form method="POST" action="/settings/payments" data-payment-form>
+        <input type="hidden" name="payment_methods_json" value="${escapeHtml(serializedItems)}" data-payment-json>
+        <div class="field">
+          <label>Quick-add a way to pay</label>
+          <div class="token-bar pay-preset-bar">${presetButtons}</div>
+        </div>
+        <div class="pay-editor-list" data-payment-list>
+          ${rowsHtml}
+        </div>
+        <p class="page-lead pay-empty-note"${effectiveItems.length ? " hidden" : ""} data-payment-empty>No payment buttons added yet—add one above, or use the text-only payment instructions below.</p>
+        <div class="field">
+          <label for="pay_general_instructions">General / text-only payment instructions (optional)</label>
+          <textarea id="pay_general_instructions" name="payment_instructions" maxlength="600" placeholder="e.g. Check, cash, or Zelle to pay@yourshop.com." data-payment-instructions>${escapeHtml(user.payment_instructions || "")}</textarea>
+          <p class="page-lead">Use this on its own for text-only instructions, or alongside your payment links and QR codes above.</p>
+        </div>
+        <div class="msg-preview pay-preview" data-payment-preview>
+          <span class="msg-preview-label">Customer invoice preview</span>
+          <div data-payment-preview-body>
+            ${paymentInstructionsLine(user.payment_instructions)}
+            ${paymentMethodsBlock(paymentMethodsFromUser(user))}
+          </div>
+        </div>
+        <div class="btn-row pay-save-row">
+          <button class="btn btn-primary" type="submit">Save payment settings</button>
+        </div>
+      </form>
+    </section>`;
+}
+
 export function renderSettingsPage({ user, savedItems, message, error, recoveryCode = "", billingReady = false }) {
   const items = savedItems
     .map(
@@ -1265,20 +1371,16 @@ export function renderSettingsPage({ user, savedItems, message, error, recoveryC
       <form method="POST" action="/settings">
         <div class="field"><label for="business_name">Business name</label><input id="business_name" name="business_name" maxlength="120" value="${escapeHtml(user.business_name)}"></div>
         <div class="field"><label for="business_phone">Business phone (optional)</label><input id="business_phone" name="business_phone" type="tel" maxlength="40" value="${escapeHtml(user.business_phone || "")}" placeholder="(555) 234-5678"></div>
-        <div class="field"><label for="payment_instructions">Payment instructions</label><textarea id="payment_instructions" name="payment_instructions" maxlength="300">${escapeHtml(user.payment_instructions)}</textarea></div>
-        <details class="pay-settings"${hasPaymentMethods(paymentMethodsFromUser(user)) ? " open" : ""}>
-          <summary>How customers can pay you</summary>
-          <p class="page-lead">Optional. Only filled-in methods appear on invoices. KovaQuote does not collect cards or bank details.</p>
-          <div class="field"><label for="pay_venmo">Venmo username</label><input id="pay_venmo" name="pay_venmo" maxlength="31" value="${escapeHtml(user.pay_venmo || "")}" placeholder="yourshop"></div>
-          <div class="field"><label for="pay_cashapp">Cash App $cashtag</label><input id="pay_cashapp" name="pay_cashapp" maxlength="21" value="${escapeHtml(user.pay_cashapp ? `$${user.pay_cashapp}` : "")}" placeholder="$yourshop"></div>
-          <div class="field"><label for="pay_paypal">PayPal.me or PayPal link</label><input id="pay_paypal" name="pay_paypal" maxlength="200" value="${escapeHtml(user.pay_paypal || "")}" placeholder="yourshop or https://paypal.me/yourshop"></div>
-          <div class="field"><label for="pay_zelle">Zelle email or phone</label><input id="pay_zelle" name="pay_zelle" maxlength="80" value="${escapeHtml(user.pay_zelle || "")}" placeholder="pay@yourshop.com"></div>
-          <div class="field"><label for="pay_links">Other payment links</label><textarea id="pay_links" name="pay_links" maxlength="600" placeholder="https://">${escapeHtml(payLinksText(user.pay_links))}</textarea><p class="page-lead">Up to 3 links. Each must start with https.</p></div>
-        </details>
+        ${user.pay_venmo ? `<input type="hidden" name="pay_venmo" value="${escapeHtml(user.pay_venmo)}">` : ""}
+        ${user.pay_cashapp ? `<input type="hidden" name="pay_cashapp" value="${escapeHtml(user.pay_cashapp)}">` : ""}
+        ${user.pay_paypal ? `<input type="hidden" name="pay_paypal" value="${escapeHtml(user.pay_paypal)}">` : ""}
+        ${user.pay_zelle ? `<input type="hidden" name="pay_zelle" value="${escapeHtml(user.pay_zelle)}">` : ""}
+        ${user.pay_links && user.pay_links.length ? `<input type="hidden" name="pay_links" value="${escapeHtml(payLinksText(user.pay_links))}">` : ""}
         <div class="field"><label for="timezone">Time zone</label><select id="timezone" name="timezone">${timeZoneOptions(user)}</select><p class="page-lead">${user.timezone_confirmed ? "Valid-until dates end at midnight in this time zone." : "Choose a time zone. This account does not have a confirmed time zone. Until you choose, a valid-until date stays open through the end of that day in every US time zone. Saving other settings leaves the time zone unset."}</p></div>
         <button class="btn btn-primary" type="submit">Save settings</button>
       </form>
     </section>
+    ${renderPaymentSettingsCard(user)}
     ${renderMessageSettingsCard(user)}
     <section class="card">
       <h2 class="card-title">Saved prices</h2>

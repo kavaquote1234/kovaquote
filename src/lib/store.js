@@ -8,7 +8,14 @@ import {
   SESSION_TTL_DAYS,
 } from "./config.js";
 import { expiryTimeZone, monthStartIso, normalizeTimeZone, validUntilHasPassed } from "./dates.js";
-import { parsePaymentMethods, paymentMethodsFromInput, paymentMethodsFromUser } from "./payments.js";
+import {
+  cleanPaymentInstructions,
+  normalizeCustomPaymentMethods,
+  parsePaymentMethods,
+  paymentMethodsFromInput,
+  paymentMethodsFromUser,
+  safeParseCustomPaymentMethods,
+} from "./payments.js";
 import { messageSettingsFromForm, parseMessageSettings } from "./messages.js";
 import { sql, withTransaction } from "./db.js";
 import {
@@ -62,7 +69,7 @@ function safeJsonArray(value) {
 }
 
 const USER_COLUMNS =
-  "id, email, business_name, business_phone, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, next_doc_number, plan, timezone, timezone_confirmed, stripe_customer_id, stripe_subscription_id, utm_source, utm_medium, utm_campaign, referrer_host, created_at";
+  "id, email, business_name, business_phone, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, payment_methods, next_doc_number, plan, timezone, timezone_confirmed, stripe_customer_id, stripe_subscription_id, utm_source, utm_medium, utm_campaign, referrer_host, created_at";
 
 function publicUser(row) {
   if (!row) return null;
@@ -78,6 +85,7 @@ function publicUser(row) {
     pay_paypal: row.pay_paypal || "",
     pay_zelle: row.pay_zelle || "",
     pay_links: parsePaymentMethods({ links: safeJsonArray(row.pay_links) }).links,
+    payment_methods: safeParseCustomPaymentMethods(row.payment_methods),
     next_doc_number: asInt(row.next_doc_number),
     plan: row.plan || "free",
     timezone: row.timezone || "",
@@ -405,10 +413,9 @@ export async function getUserById(id) {
   return publicUser(rows[0]);
 }
 
-export async function updateUserSettings(userId, { businessName, businessPhone, paymentInstructions, timezone, paymentMethods }) {
+export async function updateUserSettings(userId, { businessName, businessPhone, paymentInstructions, timezone, paymentMethods, customPaymentMethods }) {
   const cleanBiz = cleanText(businessName, 120);
   if (!cleanBiz) throw new Error("Business name is required.");
-  const cleanPay = cleanText(paymentInstructions, 300) || "Check, cash, or bank transfer.";
   const cleanZone = String(timezone || "").trim();
   if (cleanZone && normalizeTimeZone(cleanZone) !== cleanZone) {
     throw new Error("Choose a valid time zone.");
@@ -416,26 +423,75 @@ export async function updateUserSettings(userId, { businessName, businessPhone, 
   const current = await getUserById(userId);
   if (!current) throw new Error("Account not found.");
   const cleanPhone = businessPhone === undefined ? current.business_phone : cleanText(businessPhone, 40);
-  const methods = paymentMethods == null ? paymentMethodsFromUser(current) : paymentMethodsFromInput(paymentMethods);
-  const payParams = [methods.venmo, methods.cashapp, methods.paypal, methods.zelle, JSON.stringify(methods.links)];
+
+  let methods;
+  let customItems;
+  if (customPaymentMethods !== undefined) {
+    customItems = normalizeCustomPaymentMethods(customPaymentMethods);
+    methods = { venmo: "", cashapp: "", paypal: "", zelle: "", links: [] };
+  } else if (paymentMethods != null) {
+    methods = paymentMethodsFromInput(paymentMethods);
+    customItems = [];
+  } else {
+    methods = paymentMethodsFromUser(current);
+    customItems = current.payment_methods || [];
+  }
+
+  let cleanPay;
+  if (paymentInstructions === undefined) {
+    cleanPay = current.payment_instructions;
+  } else {
+    const trimmed = cleanPaymentInstructions(paymentInstructions);
+    const hasAnyMethods =
+      customItems.length > 0 ||
+      Boolean(methods.venmo || methods.cashapp || methods.paypal || methods.zelle || (methods.links && methods.links.length));
+    cleanPay = trimmed || (hasAnyMethods ? "" : "Check, cash, or bank transfer.");
+  }
+
+  const payParams = [
+    methods.venmo,
+    methods.cashapp,
+    methods.paypal,
+    methods.zelle,
+    JSON.stringify(methods.links),
+    JSON.stringify(customItems),
+  ];
   if (cleanZone) {
     await sql(
-      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, timezone = $4, timezone_confirmed = TRUE, pay_venmo = $5, pay_cashapp = $6, pay_paypal = $7, pay_zelle = $8, pay_links = $9 WHERE id = $10",
+      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, timezone = $4, timezone_confirmed = TRUE, pay_venmo = $5, pay_cashapp = $6, pay_paypal = $7, pay_zelle = $8, pay_links = $9, payment_methods = $10 WHERE id = $11",
       [cleanBiz, cleanPhone, cleanPay, cleanZone, ...payParams, userId],
     );
   } else if (current.timezone_confirmed) {
     await sql(
-      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, timezone = $4, timezone_confirmed = FALSE, pay_venmo = $5, pay_cashapp = $6, pay_paypal = $7, pay_zelle = $8, pay_links = $9 WHERE id = $10",
+      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, timezone = $4, timezone_confirmed = FALSE, pay_venmo = $5, pay_cashapp = $6, pay_paypal = $7, pay_zelle = $8, pay_links = $9, payment_methods = $10 WHERE id = $11",
       [cleanBiz, cleanPhone, cleanPay, "", ...payParams, userId],
     );
   } else {
     // Already unconfirmed. Saving other settings must not clear a stored zone
     // or change the unset valid-until rule.
     await sql(
-      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, pay_venmo = $4, pay_cashapp = $5, pay_paypal = $6, pay_zelle = $7, pay_links = $8 WHERE id = $9",
+      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, pay_venmo = $4, pay_cashapp = $5, pay_paypal = $6, pay_zelle = $7, pay_links = $8, payment_methods = $9 WHERE id = $10",
       [cleanBiz, cleanPhone, cleanPay, ...payParams, userId],
     );
   }
+  return getUserById(userId);
+}
+
+export async function updatePaymentSettings(userId, { paymentInstructions, paymentMethods } = {}) {
+  const current = await getUserById(userId);
+  if (!current) throw new Error("Account not found.");
+  const items = paymentMethods === undefined ? current.payment_methods || [] : normalizeCustomPaymentMethods(paymentMethods);
+  let cleanPay;
+  if (paymentInstructions === undefined) {
+    cleanPay = current.payment_instructions;
+  } else {
+    const trimmed = cleanPaymentInstructions(paymentInstructions);
+    cleanPay = trimmed || (items.length > 0 ? "" : "Check, cash, or bank transfer.");
+  }
+  await sql(
+    "UPDATE users SET payment_instructions = $1, payment_methods = $2, pay_venmo = '', pay_cashapp = '', pay_paypal = '', pay_zelle = '', pay_links = '[]' WHERE id = $3",
+    [cleanPay, JSON.stringify(items), userId],
+  );
   return getUserById(userId);
 }
 
@@ -518,7 +574,7 @@ export async function getUserBySessionToken(token) {
   if (!token) return null;
   const tokenHash = hashSessionToken(token);
   const rows = await sql(
-    `SELECT u.id, u.email, u.business_name, u.business_phone, u.message_settings, u.payment_instructions, u.pay_venmo, u.pay_cashapp, u.pay_paypal, u.pay_zelle, u.pay_links, u.next_doc_number, u.plan, u.timezone, u.timezone_confirmed, u.stripe_customer_id, u.stripe_subscription_id, u.utm_source, u.utm_medium, u.utm_campaign, u.referrer_host, u.created_at, s.expires_at
+    `SELECT u.id, u.email, u.business_name, u.business_phone, u.message_settings, u.payment_instructions, u.pay_venmo, u.pay_cashapp, u.pay_paypal, u.pay_zelle, u.pay_links, u.payment_methods, u.next_doc_number, u.plan, u.timezone, u.timezone_confirmed, u.stripe_customer_id, u.stripe_subscription_id, u.utm_source, u.utm_medium, u.utm_campaign, u.referrer_host, u.created_at, s.expires_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1`,
