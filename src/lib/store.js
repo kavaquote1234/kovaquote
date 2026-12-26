@@ -1363,3 +1363,85 @@ export async function createDemoRequest({ name, email, trade = "", crewSize = ""
   );
   return rows[0];
 }
+
+export const ESTIMATE_STATUSES = ["draft", "sent", "changes_requested", "accepted", "declined", "invoiced"];
+
+export const ESTIMATE_STATUS_LABELS = {
+  draft: "Draft",
+  sent: "Sent",
+  changes_requested: "Changes requested",
+  accepted: "Accepted",
+  declined: "Declined",
+  invoiced: "Invoiced",
+};
+
+function badRequest(message) {
+  const err = new Error(message);
+  err.statusCode = 400;
+  return err;
+}
+
+// Permanently deletes one of the owner's estimates. Line items and approval
+// records cascade; a linked invoice keeps existing with estimate_id set to NULL.
+export async function deleteEstimate(ownerId, estimateId) {
+  return withTransaction(async (tx) => {
+    const rows = await tx.sql(
+      "SELECT id, doc_number FROM estimates WHERE id = $1 AND owner_id = $2 FOR UPDATE",
+      [estimateId, ownerId],
+    );
+    if (!rows[0]) return null;
+    const linked = await tx.sql("SELECT id FROM invoices WHERE estimate_id = $1 AND owner_id = $2", [
+      estimateId,
+      ownerId,
+    ]);
+    await tx.sql("DELETE FROM estimates WHERE id = $1 AND owner_id = $2", [estimateId, ownerId]);
+    return {
+      id: asInt(rows[0].id),
+      doc_number: asInt(rows[0].doc_number),
+      invoice_id: linked[0] ? asInt(linked[0].id) : null,
+    };
+  });
+}
+
+// Lets the owner move a quote to any valid stage by hand.
+export async function setEstimateStatus(ownerId, estimateId, status) {
+  const next = typeof status === "string" ? status.trim().toLowerCase() : "";
+  if (!ESTIMATE_STATUSES.includes(next)) {
+    throw badRequest("Choose a valid stage.");
+  }
+  const outcome = await withTransaction(async (tx) => {
+    const rows = await tx.sql("SELECT id, status FROM estimates WHERE id = $1 AND owner_id = $2 FOR UPDATE", [
+      estimateId,
+      ownerId,
+    ]);
+    if (!rows[0]) return { missing: true };
+    const current = rows[0].status;
+    if (current === next) return { ok: true };
+    const linked = await tx.sql("SELECT id FROM invoices WHERE estimate_id = $1 AND owner_id = $2", [
+      estimateId,
+      ownerId,
+    ]);
+    const hasInvoice = Boolean(linked[0]);
+    if (next === "invoiced" && !hasInvoice) {
+      return { error: "To mark this quote Invoiced, turn an accepted estimate into an invoice." };
+    }
+    if (current === "invoiced" && hasInvoice) {
+      return { error: "This estimate already has an invoice, so it stays Invoiced." };
+    }
+    await tx.sql(
+      `UPDATE estimates
+       SET status = $3,
+           sent_at = CASE WHEN $3 IN ('sent', 'changes_requested', 'accepted', 'declined') THEN COALESCE(sent_at, NOW()) ELSE sent_at END,
+           approved_at = CASE WHEN $3 = 'accepted' THEN COALESCE(approved_at, NOW()) ELSE approved_at END,
+           declined_at = CASE WHEN $3 = 'declined' THEN COALESCE(declined_at, NOW()) ELSE declined_at END,
+           change_requested_at = CASE WHEN $3 = 'changes_requested' THEN COALESCE(change_requested_at, NOW()) ELSE change_requested_at END,
+           updated_at = NOW()
+       WHERE id = $1 AND owner_id = $2`,
+      [estimateId, ownerId, next],
+    );
+    return { ok: true };
+  });
+  if (outcome.missing) return null;
+  if (outcome.error) throw badRequest(outcome.error);
+  return getEstimateForOwner(ownerId, estimateId);
+}

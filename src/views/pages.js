@@ -15,7 +15,7 @@ import { BUSINESS_TIME_ZONES, estimateApprovalOpen, expiryTimeZone, normalizeTim
 import { formatCents, formatCentsPlain, formatQuantityLabel, formatTaxPercent } from "../lib/money.js";
 import { hasPaymentMethods, parsePaymentMethods, paymentMethodsFromUser, payLinksText } from "../lib/payments.js";
 import { buildSendPayloads, MESSAGE_PLACEHOLDERS, parseMessageSettings, renderCustomerMessage } from "../lib/messages.js";
-import { invoiceBalanceCents } from "../lib/store.js";
+import { ESTIMATE_STATUSES, invoiceBalanceCents } from "../lib/store.js";
 import { escapeHtml } from "../lib/security.js";
 import {
   approvalRecordLine,
@@ -309,7 +309,71 @@ function usageBanner(usage) {
   return `<div class="usage-chip">Free plan · ${usage.used} of ${usage.limit} estimates used this month</div>`;
 }
 
-export function renderHomePage({ user, records, filter = "all", usage }) {
+export const WORKSPACE_SORTS = [
+  ["newest", "Newest first"],
+  ["oldest", "Oldest first"],
+  ["number_desc", "Number (high to low)"],
+  ["number_asc", "Number (low to high)"],
+  ["customer_asc", "Customer name (A to Z)"],
+  ["customer_desc", "Customer name (Z to A)"],
+  ["title_asc", "Job title (A to Z)"],
+  ["title_desc", "Job title (Z to A)"],
+  ["amount_desc", "Amount (high to low)"],
+  ["amount_asc", "Amount (low to high)"],
+  ["stage", "Stage"],
+];
+
+const STAGE_ORDER = ["draft", "sent", "changes_requested", "accepted", "declined", "invoiced", "unpaid", "paid"];
+
+export function normalizeWorkspaceSort(value) {
+  const key = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return WORKSPACE_SORTS.some(([k]) => k === key) ? key : "newest";
+}
+
+function textCompare(a, b) {
+  return String(a || "").trim().localeCompare(String(b || "").trim(), "en", { sensitivity: "base", numeric: true });
+}
+
+function timeValue(row) {
+  const t = new Date(row.updated_at || row.created_at || 0).getTime();
+  return Number.isNaN(t) ? 0 : t;
+}
+
+// Numeric compare on the document number, so #10 sorts after #2.
+function numberValue(row) {
+  const n = Number(String(row.doc_number ?? "").replace(/[^\d]/g, ""));
+  return Number.isFinite(n) ? n : 0;
+}
+
+export function sortWorkspaceRows(rows, sort) {
+  const key = normalizeWorkspaceSort(sort);
+  const tie = (a, b) => numberValue(b) - numberValue(a) || b.id - a.id;
+  const cmp = {
+    newest: (a, b) => timeValue(b) - timeValue(a) || tie(a, b),
+    oldest: (a, b) => timeValue(a) - timeValue(b) || numberValue(a) - numberValue(b) || a.id - b.id,
+    number_desc: (a, b) => numberValue(b) - numberValue(a) || b.id - a.id,
+    number_asc: (a, b) => numberValue(a) - numberValue(b) || a.id - b.id,
+    customer_asc: (a, b) => textCompare(a.customer_name, b.customer_name) || tie(a, b),
+    customer_desc: (a, b) => textCompare(b.customer_name, a.customer_name) || tie(a, b),
+    title_asc: (a, b) => textCompare(a.sort_title ?? a.job_title, b.sort_title ?? b.job_title) || tie(a, b),
+    title_desc: (a, b) => textCompare(b.sort_title ?? b.job_title, a.sort_title ?? a.job_title) || tie(a, b),
+    amount_desc: (a, b) => (b.total_cents || 0) - (a.total_cents || 0) || tie(a, b),
+    amount_asc: (a, b) => (a.total_cents || 0) - (b.total_cents || 0) || tie(a, b),
+    stage: (a, b) => STAGE_ORDER.indexOf(a.status) - STAGE_ORDER.indexOf(b.status) || tie(a, b),
+  }[key];
+  return [...rows].sort(cmp);
+}
+
+function workspaceHref(basePath, filter, sort) {
+  const params = new URLSearchParams();
+  if (filter && filter !== "all") params.set("filter", filter);
+  if (sort && sort !== "newest") params.set("sort", sort);
+  const q = params.toString();
+  return basePath + (q ? "?" + q : "");
+}
+
+export function renderHomePage({ user, records, filter = "all", usage, sort = "newest", notice = "", basePath = "/" }) {
+  sort = normalizeWorkspaceSort(sort);
   const invoicedEstimateIds = new Set(records.invoices.map((inv) => inv.estimate_id).filter((id) => id != null));
   const activeEstimates = records.estimates.filter((e) => !e.invoice_id && !invoicedEstimateIds.has(e.id));
   const rows = [];
@@ -318,6 +382,8 @@ export function renderHomePage({ user, records, filter = "all", usage }) {
       rows.push({
         kind: "estimate",
         id: e.id,
+        doc_number: e.doc_number,
+        sort_title: e.job_title || "",
         customer_name: e.customer_name || "Untitled customer",
         job_title: e.job_title || `Estimate #${e.doc_number}`,
         status: e.status,
@@ -333,6 +399,8 @@ export function renderHomePage({ user, records, filter = "all", usage }) {
       rows.push({
         kind: "invoice",
         id: inv.id,
+        doc_number: inv.doc_number,
+        sort_title: inv.job_title || "",
         customer_name: inv.customer_name || "Untitled customer",
         job_title: inv.job_title || `Invoice #${inv.doc_number}`,
         status: paid ? "paid" : "unpaid",
@@ -348,6 +416,8 @@ export function renderHomePage({ user, records, filter = "all", usage }) {
       rows.push({
         kind: "estimate",
         id: e.id,
+        doc_number: e.doc_number,
+        sort_title: e.job_title || "",
         customer_name: e.customer_name || "Untitled customer",
         job_title: e.job_title || `Estimate #${e.doc_number}`,
         status: e.status,
@@ -364,6 +434,8 @@ export function renderHomePage({ user, records, filter = "all", usage }) {
       rows.push({
         kind: "invoice",
         id: inv.id,
+        doc_number: inv.doc_number,
+        sort_title: inv.job_title || "",
         customer_name: inv.customer_name || "Untitled customer",
         job_title: inv.job_title || `Invoice #${inv.doc_number}`,
         status: paid ? "paid" : "unpaid",
@@ -374,7 +446,9 @@ export function renderHomePage({ user, records, filter = "all", usage }) {
       });
     }
   }
-  rows.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+  const sortedRows = sortWorkspaceRows(rows, sort);
+  rows.length = 0;
+  rows.push(...sortedRows);
   const totalAll = activeEstimates.length + records.invoices.length;
 
   function nextAction(row) {
@@ -417,12 +491,12 @@ export function renderHomePage({ user, records, filter = "all", usage }) {
               const job = showBalance
                 ? `${r.job_title} · Amount due ${formatCents(amount)} · Total ${formatCents(r.total_cents)} · Deposit ${formatCents(r.deposit_cents)} · Balance after deposit ${formatCents(amount)}`
                 : r.job_title;
-              return `<article class="record-card">
+              return `<article class="record-card" data-doc-number="${escapeHtml(String(r.doc_number ?? ""))}" data-kind="${r.kind}">
               <div class="record-top">
                 <div class="record-customer"><a href="${r.href}">${escapeHtml(r.customer_name)}</a></div>
                 <div class="record-amount num">${formatCents(amount)}</div>
               </div>
-              <div class="record-job">${escapeHtml(job)}</div>
+              <div class="record-job"><span class="record-number num">${r.kind === "invoice" ? "Invoice" : "Estimate"} #${escapeHtml(String(r.doc_number ?? ""))}</span> · ${escapeHtml(job)}</div>
               <div class="record-bottom">${statusPill(r.status)}${nextAction(r)}</div>
             </article>`;
             },
@@ -437,12 +511,21 @@ export function renderHomePage({ user, records, filter = "all", usage }) {
       </div>
       <div class="workspace-head-meta num"><a href="/unpaid">${records.summary.unpaid_count} unpaid · ${formatCents(records.summary.unpaid_total_cents)}</a></div>
     </div>
+    ${notice ? `<div class="banner banner-green" role="status">${escapeHtml(notice)}</div>` : ""}
     ${usageBanner(usage)}
     <div class="filter-bar">
-      <a href="/?filter=all" class="filter-pill ${filter === "all" ? "active" : ""}">All (${totalAll})</a>
-      <a href="/?filter=estimates" class="filter-pill ${filter === "estimates" ? "active" : ""}">Estimates</a>
-      <a href="/?filter=invoices" class="filter-pill ${filter === "invoices" ? "active" : ""}">Invoices</a>
+      <a href="${workspaceHref(basePath, "all", sort)}" class="filter-pill ${filter === "all" ? "active" : ""}">All (${totalAll})</a>
+      <a href="${workspaceHref(basePath, "estimates", sort)}" class="filter-pill ${filter === "estimates" ? "active" : ""}">Estimates</a>
+      <a href="${workspaceHref(basePath, "invoices", sort)}" class="filter-pill ${filter === "invoices" ? "active" : ""}">Invoices</a>
       <a href="/unpaid" class="filter-pill">Unpaid</a>
+      <form method="GET" action="${basePath}" class="sort-form">
+        ${filter !== "all" ? `<input type="hidden" name="filter" value="${escapeHtml(filter)}">` : ""}
+        <label for="workspace-sort">Sort</label>
+        <select id="workspace-sort" name="sort" data-autosubmit>
+          ${WORKSPACE_SORTS.map(([k, label]) => `<option value="${k}"${k === sort ? " selected" : ""}>${escapeHtml(label)}</option>`).join("")}
+        </select>
+        <button type="submit" class="btn btn-secondary btn-sm sort-apply">Apply</button>
+      </form>
     </div>
     <a href="/estimates/new" class="btn btn-primary mobile-new">${icon("plus")}<span>New estimate</span></a>
     ${list}`;
@@ -842,7 +925,9 @@ function savedSendBanner({ user, estimate, shareUrl, channel, canSend }) {
     </section>`;
 }
 
-export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, sendChannel = "" }) {
+export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, sendChannel = "", notice = "" }) {
+  const stageLocked = estimate.status === "invoiced" && Boolean(estimate.invoice_id);
+  const stageChoices = ESTIMATE_STATUSES.filter((st) => st !== "invoiced" || estimate.invoice_id);
   const shareUrl = baseUrl ? `${baseUrl}/e/${estimate.share_token}` : `/e/${estimate.share_token}`;
   const smsBody = `Hi${estimate.customer_name ? " " + estimate.customer_name : ""}, here is your estimate from ${user.business_name}: ${shareUrl}`;
   const smsHref = buildSmsHref(estimate.customer_contact, smsBody);
@@ -868,6 +953,7 @@ export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, send
       <div>${statusPill(estimate.status)}</div>
     </div>
     ${sendEstimateCard({ user, estimate, shareUrl, channel, canSend })}
+    ${notice ? `<div class="banner banner-green" role="status">${escapeHtml(notice)}</div>` : ""}
     ${error ? `<div class="banner banner-red">${escapeHtml(error)}</div>` : ""}
     ${expiredEstimateBanner(estimate, { owner: true, source: user })}
     ${estimate.status === "changes_requested" ? `<div class="banner banner-amber">Customer asked for changes: ${escapeHtml(estimate.change_request_note)}</div>` : ""}
@@ -908,7 +994,32 @@ export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, send
       ${estimate.status !== "draft" ? `<p class="share-url">${escapeHtml(shareUrl)}</p>` : `<p class="page-lead">The customer link stays closed until you mark this estimate as sent.</p>`}
       ${estimate.status === "accepted" ? `<form method="POST" action="/estimates/${estimate.id}/convert"><button class="btn btn-primary btn-full" type="submit">Turn into invoice</button></form>` : ""}
       <button type="button" class="btn btn-secondary btn-full" data-print>${icon("printer")}<span>Print or save PDF</span></button>
-    </div>`;
+    </div>
+    <section class="card quote-manage" aria-labelledby="quote-manage-title">
+      <h2 class="card-title" id="quote-manage-title">Stage</h2>
+      ${
+        stageLocked
+          ? `<div class="stage-current">${statusPill(estimate.status)}<span class="page-lead">This estimate has an invoice, so it stays Invoiced.${estimate.invoice_id ? ` <a href="/invoices/${estimate.invoice_id}">View invoice</a>` : ""}</span></div>`
+          : `<form method="POST" action="/estimates/${estimate.id}/status" class="stage-form">
+              <label for="quote-stage" class="stage-label">Move this quote to</label>
+              <div class="stage-controls">
+                <select id="quote-stage" name="status">
+                  ${stageChoices.map((st) => `<option value="${st}"${st === estimate.status ? " selected" : ""}>${escapeHtml(STATUS_LABELS[st] || st)}</option>`).join("")}
+                </select>
+                <button type="submit" class="btn btn-secondary">Update stage</button>
+              </div>
+            </form>`
+      }
+      <details class="delete-quote">
+        <summary>Delete estimate</summary>
+        <p class="page-lead">Delete estimate #${escapeHtml(String(estimate.doc_number))}? This cannot be undone.${estimate.invoice_id ? " Its invoice stays in your list." : ""}</p>
+        <form method="POST" action="/estimates/${estimate.id}/delete" class="delete-quote-actions">
+          <input type="hidden" name="confirm" value="yes">
+          <button type="submit" class="btn btn-danger">Yes, delete estimate #${escapeHtml(String(estimate.doc_number))}</button>
+        </form>
+      </details>
+    </section>
+`;
   return layout({ title: `Estimate #${estimate.doc_number}`, user, activeNav: "estimates", body, narrow: true });
 }
 

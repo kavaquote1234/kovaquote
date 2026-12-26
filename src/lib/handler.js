@@ -60,6 +60,7 @@ import {
   createSession,
   createDemoRequest,
   createUser,
+  deleteEstimate,
   deleteSavedItem,
   deleteSession,
   getApprovalRecordForOwner,
@@ -83,12 +84,14 @@ import {
   requestChangesByToken,
   approveEstimateByToken,
   declineEstimateByToken,
+  setEstimateStatus,
   setInvoiceStatus,
   signupSourceCounts,
   updateEstimate,
   updateMessageSettings,
   updateUserSettings,
 } from "./store.js";
+import { normalizeWorkspaceSort } from "../views/pages.js";
 import { renderHomePage as renderMarketingHomePage } from "../views/marketing/home.js";
 import { renderHowItWorksPage } from "../views/marketing/howItWorks.js";
 import { renderMarketingPricingPage } from "../views/marketing/pricing.js";
@@ -272,6 +275,12 @@ async function finishEstimateSave(request, { user, est, body, billingReady }) {
     // Not ready to send yet (missing name, items, or price). The detail page explains what is missing.
   }
   return applyHeaders(redirect(`/estimates/${est.id}?send=${channel}`), request);
+}
+
+function workspaceNotice(url) {
+  const deleted = url.searchParams.get("deleted") || "";
+  if (/^\d{1,12}$/.test(deleted)) return `Estimate #${deleted} deleted.`;
+  return "";
 }
 
 function isOwnerPath(pathname) {
@@ -1021,7 +1030,23 @@ export async function handleRequest(request) {
         : "all";
       const records = await listWorkspaceRecords(user.id);
       const usage = await getPlanUsage(user);
-      return applyHeaders(html(renderHomePage({ user, records, filter, usage })), request);
+      const sort = normalizeWorkspaceSort(url.searchParams.get("sort"));
+      return applyHeaders(
+        html(renderHomePage({ user, records, filter, usage, sort, notice: workspaceNotice(url), basePath: "/" })),
+        request,
+      );
+    }
+
+    if (method === "GET" && pathname === "/estimates") {
+      const requested = url.searchParams.get("filter");
+      const filter = ["all", "estimates", "invoices"].includes(requested) ? requested : "estimates";
+      const records = await listWorkspaceRecords(user.id);
+      const usage = await getPlanUsage(user);
+      const sort = normalizeWorkspaceSort(url.searchParams.get("sort"));
+      return applyHeaders(
+        html(renderHomePage({ user, records, filter, usage, sort, notice: workspaceNotice(url), basePath: "/estimates" })),
+        request,
+      );
     }
 
     if (method === "GET" && pathname === "/unpaid") {
@@ -1061,7 +1086,7 @@ export async function handleRequest(request) {
       }
     }
 
-    const apiEstMatch = pathname.match(/^\/api\/estimates\/(\d+)(?:\/(mark-sent|send|convert))?$/);
+    const apiEstMatch = pathname.match(/^\/api\/estimates\/(\d+)(?:\/(mark-sent|send|convert|delete|status))?$/);
     if (apiEstMatch) {
       const estId = Number(apiEstMatch[1]);
       const sub = apiEstMatch[2];
@@ -1100,6 +1125,24 @@ export async function handleRequest(request) {
           return applyHeaders(json({ invoice: inv }, 201), request);
         } catch (err) {
           return applyHeaders(json({ error: err.message }, 400), request);
+        }
+      }
+      if ((!sub && method === "DELETE") || (sub === "delete" && method === "POST")) {
+        const deleted = await deleteEstimate(user.id, estId);
+        if (!deleted) return applyHeaders(json({ error: "Not found." }, 404), request);
+        return applyHeaders(
+          json({ ok: true, deleted: { id: deleted.id, doc_number: deleted.doc_number }, invoice_kept: deleted.invoice_id }),
+          request,
+        );
+      }
+      if (sub === "status" && (method === "POST" || method === "PATCH")) {
+        const body = await readBody(request);
+        try {
+          const est = await setEstimateStatus(user.id, estId, body.status ?? body.stage ?? "");
+          if (!est) return applyHeaders(json({ error: "Not found." }, 404), request);
+          return applyHeaders(json({ estimate: est }), request);
+        } catch (err) {
+          return applyHeaders(json({ error: err.message }, err.statusCode || 400), request);
         }
       }
     }
@@ -1182,7 +1225,7 @@ export async function handleRequest(request) {
       }
     }
 
-    const estRoute = pathname.match(/^\/estimates\/(\d+)(?:\/(edit|save|convert|send|accepted)(?:\/(\d+))?)?$/);
+    const estRoute = pathname.match(/^\/estimates\/(\d+)(?:\/(edit|save|convert|send|accepted|delete|status)(?:\/(\d+))?)?$/);
     if (estRoute) {
       const estId = Number(estRoute[1]);
       const sub = estRoute[2];
@@ -1199,8 +1242,9 @@ export async function handleRequest(request) {
             // Not ready to send; the page shows what is missing.
           }
         }
+        const notice = url.searchParams.get("stage") === "updated" ? "Stage updated." : "";
         return applyHeaders(
-          html(renderEstimatePreviewPage({ user, estimate: est, baseUrl, sendChannel })),
+          html(renderEstimatePreviewPage({ user, estimate: est, baseUrl, sendChannel, notice })),
           request,
         );
       }
@@ -1257,6 +1301,35 @@ export async function handleRequest(request) {
           const est = await getEstimateForOwner(user.id, estId);
           if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
           return applyHeaders(html(renderEstimatePreviewPage({ user, estimate: est, baseUrl, error: err.message }), 400), request);
+        }
+      }
+      if (sub === "delete" && method === "POST") {
+        const body = await readBody(request);
+        const est = await getEstimateForOwner(user.id, estId);
+        if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        if (body.confirm !== "yes") {
+          return applyHeaders(
+            html(renderEstimatePreviewPage({ user, estimate: est, baseUrl, error: "Confirm the deletion to delete this estimate." }), 400),
+            request,
+          );
+        }
+        const deleted = await deleteEstimate(user.id, estId);
+        if (!deleted) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        return applyHeaders(redirect(`/estimates?deleted=${deleted.doc_number}`), request);
+      }
+      if (sub === "status" && method === "POST") {
+        const body = await readBody(request);
+        try {
+          const est = await setEstimateStatus(user.id, estId, body.status ?? body.stage ?? "");
+          if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(redirect(`/estimates/${est.id}?stage=updated`), request);
+        } catch (err) {
+          const est = await getEstimateForOwner(user.id, estId);
+          if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(
+            html(renderEstimatePreviewPage({ user, estimate: est, baseUrl, error: err.message }), err.statusCode || 400),
+            request,
+          );
         }
       }
     }

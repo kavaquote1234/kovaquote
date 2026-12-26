@@ -808,4 +808,11 @@
     tabs.forEach((t) => t.addEventListener("click", () => applyStep(t.getAttribute("data-demo-step"))));
     actionBtn.addEventListener("click", () => applyStep(STATES[current].next));
   }
+  // Sort selector on the estimates & invoices list applies as soon as it changes.
+  document.querySelectorAll("select[data-autosubmit]").forEach((select) => {
+    select.addEventListener("change", () => {
+      if (select.form) select.form.submit();
+    });
+  });
+
 })();

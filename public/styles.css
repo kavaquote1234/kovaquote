@@ -656,3 +656,40 @@ h2 { font-size: clamp(28px, 4vw, 42px); line-height: 1.05; }
 .msg-preview-label { display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
 .msg-preview-subject { font-size: 13px; margin-bottom: 8px; color: var(--ink); }
 .msg-preview-box { margin: 0; font-family: inherit; font-size: 14px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; color: var(--ink); }
+
+/* Quote management: sorting, stage changes, deletion */
+.sort-form { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.sort-form label { font-size: 13px; font-weight: 700; color: var(--muted); }
+.sort-form select {
+  min-height: 40px;
+  border: 1px solid #c9c0b0;
+  border-radius: 999px;
+  padding: 6px 12px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  max-width: 230px;
+}
+.record-number { font-weight: 700; color: var(--ink); }
+.quote-manage { margin-top: 16px; }
+.stage-label { display: block; font-size: 13px; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
+.stage-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.stage-controls select {
+  flex: 1 1 180px;
+  min-height: 46px;
+  border: 1px solid #c9c0b0;
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: #fff;
+  color: var(--ink);
+}
+.stage-current { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.delete-quote { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.delete-quote > summary { cursor: pointer; font-size: 14px; font-weight: 700; color: #8a1f16; }
+.delete-quote > summary:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
+.delete-quote[open] > summary { margin-bottom: 8px; }
+.delete-quote-actions { margin-top: 10px; }
+.btn-danger { background: #8a1f16; color: #fff; border-color: #8a1f16; }
+.btn-danger:hover { background: #6f1811; }
+@media (max-width: 560px) { .sort-form { margin-left: 0; width: 100%; } .sort-form select { flex: 1; max-width: none; } }
