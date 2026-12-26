@@ -9,6 +9,7 @@ import {
 } from "./config.js";
 import { expiryTimeZone, monthStartIso, normalizeTimeZone, validUntilHasPassed } from "./dates.js";
 import { parsePaymentMethods, paymentMethodsFromInput, paymentMethodsFromUser } from "./payments.js";
+import { messageSettingsFromForm, parseMessageSettings } from "./messages.js";
 import { sql, withTransaction } from "./db.js";
 import {
   computeDocumentTotals,
@@ -61,7 +62,7 @@ function safeJsonArray(value) {
 }
 
 const USER_COLUMNS =
-  "id, email, business_name, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, next_doc_number, plan, timezone, timezone_confirmed, stripe_customer_id, stripe_subscription_id, utm_source, utm_medium, utm_campaign, referrer_host, created_at";
+  "id, email, business_name, business_phone, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, next_doc_number, plan, timezone, timezone_confirmed, stripe_customer_id, stripe_subscription_id, utm_source, utm_medium, utm_campaign, referrer_host, created_at";
 
 function publicUser(row) {
   if (!row) return null;
@@ -69,6 +70,8 @@ function publicUser(row) {
     id: asInt(row.id),
     email: row.email,
     business_name: row.business_name,
+    business_phone: row.business_phone || "",
+    message_settings: parseMessageSettings(row.message_settings),
     payment_instructions: row.payment_instructions,
     pay_venmo: row.pay_venmo || "",
     pay_cashapp: row.pay_cashapp || "",
@@ -402,7 +405,7 @@ export async function getUserById(id) {
   return publicUser(rows[0]);
 }
 
-export async function updateUserSettings(userId, { businessName, paymentInstructions, timezone, paymentMethods }) {
+export async function updateUserSettings(userId, { businessName, businessPhone, paymentInstructions, timezone, paymentMethods }) {
   const cleanBiz = cleanText(businessName, 120);
   if (!cleanBiz) throw new Error("Business name is required.");
   const cleanPay = cleanText(paymentInstructions, 300) || "Check, cash, or bank transfer.";
@@ -412,26 +415,40 @@ export async function updateUserSettings(userId, { businessName, paymentInstruct
   }
   const current = await getUserById(userId);
   if (!current) throw new Error("Account not found.");
+  const cleanPhone = businessPhone === undefined ? current.business_phone : cleanText(businessPhone, 40);
   const methods = paymentMethods == null ? paymentMethodsFromUser(current) : paymentMethodsFromInput(paymentMethods);
   const payParams = [methods.venmo, methods.cashapp, methods.paypal, methods.zelle, JSON.stringify(methods.links)];
   if (cleanZone) {
     await sql(
-      "UPDATE users SET business_name = $1, payment_instructions = $2, timezone = $3, timezone_confirmed = TRUE, pay_venmo = $4, pay_cashapp = $5, pay_paypal = $6, pay_zelle = $7, pay_links = $8 WHERE id = $9",
-      [cleanBiz, cleanPay, cleanZone, ...payParams, userId],
+      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, timezone = $4, timezone_confirmed = TRUE, pay_venmo = $5, pay_cashapp = $6, pay_paypal = $7, pay_zelle = $8, pay_links = $9 WHERE id = $10",
+      [cleanBiz, cleanPhone, cleanPay, cleanZone, ...payParams, userId],
     );
   } else if (current.timezone_confirmed) {
     await sql(
-      "UPDATE users SET business_name = $1, payment_instructions = $2, timezone = $3, timezone_confirmed = FALSE, pay_venmo = $4, pay_cashapp = $5, pay_paypal = $6, pay_zelle = $7, pay_links = $8 WHERE id = $9",
-      [cleanBiz, cleanPay, "", ...payParams, userId],
+      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, timezone = $4, timezone_confirmed = FALSE, pay_venmo = $5, pay_cashapp = $6, pay_paypal = $7, pay_zelle = $8, pay_links = $9 WHERE id = $10",
+      [cleanBiz, cleanPhone, cleanPay, "", ...payParams, userId],
     );
   } else {
     // Already unconfirmed. Saving other settings must not clear a stored zone
     // or change the unset valid-until rule.
     await sql(
-      "UPDATE users SET business_name = $1, payment_instructions = $2, pay_venmo = $3, pay_cashapp = $4, pay_paypal = $5, pay_zelle = $6, pay_links = $7 WHERE id = $8",
-      [cleanBiz, cleanPay, ...payParams, userId],
+      "UPDATE users SET business_name = $1, business_phone = $2, payment_instructions = $3, pay_venmo = $4, pay_cashapp = $5, pay_paypal = $6, pay_zelle = $7, pay_links = $8 WHERE id = $9",
+      [cleanBiz, cleanPhone, cleanPay, ...payParams, userId],
     );
   }
+  return getUserById(userId);
+}
+
+export async function updateMessageSettings(userId, input = {}) {
+  const current = await getUserById(userId);
+  if (!current) throw new Error("Account not found.");
+  const next = messageSettingsFromForm(input, current.message_settings);
+  const hasPhone = Object.prototype.hasOwnProperty.call(input || {}, "business_phone");
+  const cleanPhone = hasPhone ? cleanText(input.business_phone, 40) : current.business_phone;
+  await sql(
+    "UPDATE users SET message_settings = $1, business_phone = $2 WHERE id = $3",
+    [JSON.stringify(next), cleanPhone, userId],
+  );
   return getUserById(userId);
 }
 
@@ -501,7 +518,7 @@ export async function getUserBySessionToken(token) {
   if (!token) return null;
   const tokenHash = hashSessionToken(token);
   const rows = await sql(
-    `SELECT u.id, u.email, u.business_name, u.payment_instructions, u.pay_venmo, u.pay_cashapp, u.pay_paypal, u.pay_zelle, u.pay_links, u.next_doc_number, u.plan, u.timezone, u.timezone_confirmed, u.stripe_customer_id, u.stripe_subscription_id, u.utm_source, u.utm_medium, u.utm_campaign, u.referrer_host, u.created_at, s.expires_at
+    `SELECT u.id, u.email, u.business_name, u.business_phone, u.message_settings, u.payment_instructions, u.pay_venmo, u.pay_cashapp, u.pay_paypal, u.pay_zelle, u.pay_links, u.next_doc_number, u.plan, u.timezone, u.timezone_confirmed, u.stripe_customer_id, u.stripe_subscription_id, u.utm_source, u.utm_medium, u.utm_campaign, u.referrer_host, u.created_at, s.expires_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1`,
@@ -668,7 +685,18 @@ function phoneInput(payload) {
   return payload.customer_contact;
 }
 
-export const SEND_CHANNELS = ["sms", "email", "both"];
+export const SEND_CHANNELS = [
+  "sms",
+  "email",
+  "both",
+  "imessage",
+  "android_sms",
+  "messenger",
+  "whatsapp",
+  "native_share",
+  "copy",
+  "link",
+];
 
 export function normalizeSendChannel(value) {
   const raw = typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -1209,12 +1237,13 @@ export async function setInvoiceStatus(ownerId, invoiceId, status) {
   return getInvoiceForOwner(ownerId, invoiceId);
 }
 
-export async function markInvoiceSent(ownerId, invoiceId) {
+export async function markInvoiceSent(ownerId, invoiceId, channel = "") {
   const existing = await getInvoiceForOwner(ownerId, invoiceId);
   if (!existing) return null;
+  const via = normalizeSendChannel(channel);
   await sql(
-    "UPDATE invoices SET sent_at = COALESCE(sent_at, NOW()), updated_at = NOW() WHERE id = $1 AND owner_id = $2",
-    [invoiceId, ownerId],
+    "UPDATE invoices SET sent_at = COALESCE(sent_at, NOW()), sent_via = CASE WHEN $3 <> '' THEN $3 ELSE sent_via END, updated_at = NOW() WHERE id = $1 AND owner_id = $2",
+    [invoiceId, ownerId, via],
   );
   return getInvoiceForOwner(ownerId, invoiceId);
 }

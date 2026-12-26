@@ -14,6 +14,7 @@ import {
 import { BUSINESS_TIME_ZONES, estimateApprovalOpen, expiryTimeZone, normalizeTimeZone, validUntilHasPassed, validUntilZoneNote } from "../lib/dates.js";
 import { formatCents, formatCentsPlain, formatQuantityLabel, formatTaxPercent } from "../lib/money.js";
 import { hasPaymentMethods, parsePaymentMethods, paymentMethodsFromUser, payLinksText } from "../lib/payments.js";
+import { buildSendPayloads, MESSAGE_PLACEHOLDERS, parseMessageSettings, renderCustomerMessage } from "../lib/messages.js";
 import { invoiceBalanceCents } from "../lib/store.js";
 import { escapeHtml } from "../lib/security.js";
 import {
@@ -718,26 +719,62 @@ function sendChannelLabel(channel) {
   return "Send via Text";
 }
 
+function channelButtonsBlock(payloads) {
+  return `<div class="send-channels">
+        <p class="send-label">Send with another app</p>
+        <div class="channel-grid">
+          <a class="btn btn-secondary channel-btn" data-channel-launch="imessage" data-channel-imessage href="${escapeHtml(payloads.imessageHref)}">iMessage</a>
+          <a class="btn btn-secondary channel-btn" data-channel-launch="android_sms" data-channel-android href="${escapeHtml(payloads.androidSmsHref)}">Android Messages</a>
+          <a class="btn btn-secondary channel-btn" data-channel-launch="messenger" data-channel-messenger href="${escapeHtml(payloads.messengerHref)}" target="_blank" rel="noopener noreferrer">Messenger</a>
+          <a class="btn btn-secondary channel-btn" data-channel-launch="whatsapp" data-channel-whatsapp href="${escapeHtml(payloads.whatsappHref)}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+          <a class="btn btn-secondary channel-btn" data-channel-launch="email" data-channel-email href="${escapeHtml(payloads.mailtoHref)}">Email</a>
+          <button type="button" class="btn btn-secondary channel-btn" data-channel-launch="copy" data-copy-message="${escapeHtml(payloads.smsMessage)}">Copy Message</button>
+          <button type="button" class="btn btn-secondary channel-btn" data-channel-launch="native_share" data-native-share hidden>More&hellip;</button>
+        </div>
+        <p class="send-toast" data-send-toast role="status" aria-live="polite" hidden></p>
+      </div>`;
+}
+
+function sendTweakBlock(payloads, idPrefix) {
+  return `<details class="send-tweak">
+        <summary>Customize this message</summary>
+        <div class="field">
+          <label for="${idPrefix}-tweak-sms">Text / Message</label>
+          <textarea id="${idPrefix}-tweak-sms" rows="4" data-tweak-sms>${escapeHtml(payloads.smsMessage)}</textarea>
+        </div>
+        <div class="field">
+          <label for="${idPrefix}-tweak-subject">Email subject</label>
+          <input id="${idPrefix}-tweak-subject" type="text" data-tweak-subject value="${escapeHtml(payloads.emailSubject)}">
+        </div>
+        <div class="field">
+          <label for="${idPrefix}-tweak-email">Email body</label>
+          <textarea id="${idPrefix}-tweak-email" rows="4" data-tweak-email>${escapeHtml(payloads.emailBody)}</textarea>
+        </div>
+        <p class="page-lead">Edits here apply to this send only. <a href="/settings#customer-messages">Edit default message settings</a>.</p>
+      </details>`;
+}
+
 function sendEstimateCard({ user, estimate, shareUrl, channel, canSend }) {
   const phone = String(estimate.customer_contact || "");
   const email = String(estimate.customer_email || "");
-  const message = estimateSendMessage({
-    customerName: estimate.customer_name,
-    businessName: user.business_name,
-    docNumber: estimate.doc_number,
-    jobSite: estimate.job_site || "",
+  const payloads = buildSendPayloads({
+    user,
+    docType: "estimate",
+    doc: estimate,
     totalLabel: formatCents(estimate.total_cents),
     shareUrl,
   });
-  const subject = `Estimate #${estimate.doc_number} from ${user.business_name}`;
-  const smsHref = buildSmsHref(phone, message);
-  const mailHref = buildMailtoHref(email, subject, message);
+  const smsHref = buildSmsHref(phone, payloads.smsMessage);
+  const mailHref = payloads.mailtoHref;
   const editHref = `/estimates/${estimate.id}/edit`;
   const primaryHref = channel === "email" ? mailHref : smsHref;
   const recipient = (label, value) =>
     `<div><dt>${label}</dt><dd>${value ? escapeHtml(value) : `<span class="send-missing">Not added</span> <a href="${editHref}">Add</a>`}</dd></div>`;
-  return `<section class="card send-card" data-send-card data-estimate-id="${estimate.id}" data-channel="${channel}" data-can-send="${canSend ? "1" : "0"}" data-phone="${escapeHtml(phone)}" data-email="${escapeHtml(email)}" data-message="${escapeHtml(message)}" data-subject="${escapeHtml(subject)}" data-sms-href="${escapeHtml(smsHref)}" data-mail-href="${escapeHtml(mailHref)}">
-      <h2 class="card-title">Send Estimate</h2>
+  return `<section class="card send-card" data-send-card data-doc-type="estimate" data-estimate-id="${estimate.id}" data-channel="${channel}" data-can-send="${canSend ? "1" : "0"}" data-phone="${escapeHtml(phone)}" data-email="${escapeHtml(email)}" data-share-url="${escapeHtml(shareUrl)}" data-message="${escapeHtml(payloads.smsMessage)}" data-email-body="${escapeHtml(payloads.emailBody)}" data-subject="${escapeHtml(payloads.emailSubject)}" data-sms-href="${escapeHtml(smsHref)}" data-mail-href="${escapeHtml(mailHref)}">
+      <div class="send-head">
+        <h2 class="card-title">Send Estimate</h2>
+        <a class="send-defaults-link" href="/settings#customer-messages">Message settings</a>
+      </div>
       <p class="send-label">Send via</p>
       ${sendChoicePills(channel, { name: "send_channel", attr: " data-send-channel" })}
       <dl class="doc-details send-recipient">
@@ -757,28 +794,27 @@ function sendEstimateCard({ user, estimate, shareUrl, channel, canSend }) {
         <a class="btn btn-secondary btn-full" data-send-step-sms href="${escapeHtml(smsHref)}">1. Text opened (tap to reopen)</a>
         <a class="btn btn-primary btn-full" data-send-step-mail href="${escapeHtml(mailHref)}">2. Open Email now &rarr;</a>
         <button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}" data-send-copy>Copy link</button>
-      </div>`
+      </div>
+      ${channelButtonsBlock(payloads)}
+      ${sendTweakBlock(payloads, `est-${estimate.id}`)}`
           : `<div class="banner banner-amber">Add a customer name, at least one line item, and a price above $0 before sending.</div>
       <a class="btn btn-secondary btn-full" href="${editHref}">Edit estimate</a>`
       }
-      <p class="page-lead send-note">Opens your own texting or email app with the message and approval link filled in. ${escapeHtml(APP_NAME)} does not send it for you.</p>
+      <p class="page-lead send-note">Opens your own messaging or email app with the message and approval link filled in. ${escapeHtml(APP_NAME)} does not send it for you.</p>
     </section>`;
 }
 
 function savedSendBanner({ user, estimate, shareUrl, channel, canSend }) {
   if (!channel) return "";
-  const message = estimateSendMessage({
-    customerName: estimate.customer_name,
-    businessName: user.business_name,
-    docNumber: estimate.doc_number,
-    jobSite: estimate.job_site || "",
+  const payloads = buildSendPayloads({
+    user,
+    docType: "estimate",
+    doc: estimate,
     totalLabel: formatCents(estimate.total_cents),
     shareUrl,
   });
-  const smsHref = escapeHtml(buildSmsHref(estimate.customer_contact, message));
-  const mailHref = escapeHtml(
-    buildMailtoHref(estimate.customer_email, `Estimate #${estimate.doc_number} from ${user.business_name}`, message),
-  );
+  const smsHref = escapeHtml(buildSmsHref(estimate.customer_contact, payloads.smsMessage));
+  const mailHref = escapeHtml(payloads.mailtoHref);
   const copy = `<button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}" data-send-copy>Copy link</button>`;
   let actions;
   if (!canSend) {
@@ -876,10 +912,36 @@ export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, send
   return layout({ title: `Estimate #${estimate.doc_number}`, user, activeNav: "estimates", body, narrow: true });
 }
 
+function sendInvoiceCard({ user, invoice, shareUrl }) {
+  const phone = String(invoice.customer_contact || "");
+  const email = String(invoice.customer_email || "");
+  const balanceCents = invoiceBalanceCents(invoice);
+  const payloads = buildSendPayloads({
+    user,
+    docType: "invoice",
+    doc: invoice,
+    totalLabel: formatCents(balanceCents),
+    shareUrl,
+  });
+  const smsHref = buildSmsHref(phone, payloads.smsMessage);
+  return `<section class="card send-card" data-send-card data-doc-type="invoice" data-invoice-id="${invoice.id}" data-channel="sms" data-can-send="1" data-phone="${escapeHtml(phone)}" data-email="${escapeHtml(email)}" data-share-url="${escapeHtml(shareUrl)}" data-message="${escapeHtml(payloads.smsMessage)}" data-email-body="${escapeHtml(payloads.emailBody)}" data-subject="${escapeHtml(payloads.emailSubject)}" data-sms-href="${escapeHtml(smsHref)}" data-mail-href="${escapeHtml(payloads.mailtoHref)}">
+      <div class="send-head">
+        <h2 class="card-title">Send Invoice</h2>
+        <a class="send-defaults-link" href="/settings#customer-messages">Message settings</a>
+      </div>
+      <div class="btn-stack">
+        <a class="btn btn-primary btn-full" data-send-action data-channel-launch="sms" href="${escapeHtml(smsHref)}">Send by text</a>
+        <button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}" data-send-copy>Copy share link</button>
+      </div>
+      ${channelButtonsBlock(payloads)}
+      ${sendTweakBlock(payloads, `inv-${invoice.id}`)}
+      <p class="page-lead send-note">Opens your own messaging or email app with the message and invoice link filled in. ${escapeHtml(APP_NAME)} does not send it for you.</p>
+    </section>`;
+}
+
 export function renderInvoicePage({ user, invoice, baseUrl }) {
   const paid = invoice.status === "paid" && invoice.paid_at;
   const shareUrl = baseUrl ? `${baseUrl}/i/${invoice.share_token}` : `/i/${invoice.share_token}`;
-  const smsHref = buildSmsHref(invoice.customer_contact, `Hi${invoice.customer_name ? " " + invoice.customer_name : ""}, here is your invoice from ${user.business_name}: ${shareUrl}`);
   const body = `
     <div class="page-head">
       <a href="/" class="back-link">${icon("arrowLeft", "icon icon-sm")} All work</a>
@@ -888,6 +950,7 @@ export function renderInvoicePage({ user, invoice, baseUrl }) {
       <p class="page-lead">${escapeHtml(invoiceSentAgoLabel(invoice))}</p>
     </div>
       ${paid ? `<div class="banner banner-green">Paid on ${escapeHtml(formatShortDate(invoice.paid_at))}.</div>` : invoiceDueBanner(invoice, { owner: true })}
+    ${sendInvoiceCard({ user, invoice, shareUrl })}
     <article class="doc-card">
       <div class="doc-kicker">${escapeHtml(user.business_name)}</div>
       <h2>${escapeHtml(invoice.job_title || "Invoice")}</h2>
@@ -901,8 +964,6 @@ export function renderInvoicePage({ user, invoice, baseUrl }) {
     </article>
     <div class="btn-stack">
       ${invoice.sent_at ? "" : `<form method="POST" action="/invoices/${invoice.id}/send"><button class="btn btn-secondary btn-full" type="submit">Mark as sent</button></form>`}
-      <a class="btn btn-secondary btn-full" href="${escapeHtml(smsHref)}">Send by text</a>
-      <button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}">Copy share link</button>
       <a class="btn btn-secondary btn-full" href="/i/${escapeHtml(invoice.share_token)}">Open customer view</a>
       ${
         paid
@@ -983,6 +1044,100 @@ export function renderPublicInvoicePage({ doc }) {
   return publicLayout({ title: `Invoice from ${doc.business_name}`, body });
 }
 
+const MESSAGE_TOGGLE_DEFS = [
+  { key: "include_price", label: "Price / total" },
+  { key: "include_job_site", label: "Job site / address" },
+  { key: "include_number", label: "Estimate / invoice number" },
+  { key: "include_date", label: "Valid-until / due date" },
+  { key: "include_business_phone", label: "Business phone" },
+  { key: "include_notes", label: "Job title / notes" },
+  { key: "include_link", label: "Quote / invoice link" },
+];
+
+function renderMessageSettingsCard(user) {
+  const settings = parseMessageSettings(user.message_settings);
+  const sampleDoc = {
+    docType: "estimate",
+    customerName: "Alex Rivera",
+    businessName: user.business_name || "Your Shop",
+    businessPhone: user.business_phone || "(555) 234-5678",
+    docNumber: 1042,
+    jobTitle: "Kitchen sink & shutoff valve",
+    jobSite: "77 Elm St",
+    totalLabel: "$450.00",
+    validUntil: "2027-01-15",
+    dueDate: "Due upon completion",
+    notes: "Permit fees not included",
+    shareUrl: "https://kovaquote.com/e/sample-link",
+  };
+  const smsPreview = renderCustomerMessage({ channel: "sms", settings, ...sampleDoc }).body;
+  const emailPreview = renderCustomerMessage({ channel: "email", settings, ...sampleDoc });
+
+  const renderToggles = (prefix, cfg) =>
+    MESSAGE_TOGGLE_DEFS.map(
+      ({ key, label }) =>
+        `<label class="toggle-item"><input type="checkbox" name="${prefix}_${key}" value="1" data-msg-toggle="${prefix}:${key}"${cfg[key] ? " checked" : ""}><span>${label}</span></label>`,
+    ).join("");
+
+  const renderTokenBar = (targetId) =>
+    `<div class="token-bar" aria-label="Insert placeholder">${MESSAGE_PLACEHOLDERS.map(
+      (p) =>
+        `<button type="button" class="token-pill" data-insert-token="${escapeHtml(p.token)}" data-insert-target="${targetId}">${escapeHtml(p.token)}</button>`,
+    ).join("")}</div>`;
+
+  return `<section class="card" id="customer-messages" data-message-settings data-business-name="${escapeHtml(user.business_name || "Your Shop")}" data-business-phone="${escapeHtml(user.business_phone || "")}">
+      <h2 class="card-title">Customer messages</h2>
+      <p class="page-lead">Choose what goes into every text and email you send. Leave a custom template blank to keep the standard message with your selected details.</p>
+      <form method="POST" action="/settings/messages">
+        <input type="hidden" name="sms_form_present" value="1">
+        <input type="hidden" name="email_form_present" value="1">
+
+        <div class="msg-settings-section">
+          <div class="msg-section-head">
+            <h3>Text / Message</h3>
+            <button type="submit" name="reset" value="sms" class="btn btn-secondary btn-compact">Reset to default</button>
+          </div>
+          <p class="page-lead">Used for iMessage, Android Messages, WhatsApp, Messenger, and Copy Message.</p>
+          <div class="toggle-grid">${renderToggles("sms", settings.sms)}</div>
+          <div class="field">
+            <label for="sms_template">Blanket custom text template (optional)</label>
+            ${renderTokenBar("sms_template")}
+            <textarea id="sms_template" name="sms_template" rows="4" maxlength="1500" data-msg-template="sms" placeholder="Leave blank for the standard message...">${escapeHtml(settings.sms.template)}</textarea>
+          </div>
+          <div class="msg-preview">
+            <span class="msg-preview-label">Text preview</span>
+            <pre class="msg-preview-box" data-preview-sms>${escapeHtml(smsPreview)}</pre>
+          </div>
+        </div>
+
+        <div class="msg-settings-section">
+          <div class="msg-section-head">
+            <h3>Email</h3>
+            <button type="submit" name="reset" value="email" class="btn btn-secondary btn-compact">Reset to default</button>
+          </div>
+          <div class="toggle-grid">${renderToggles("email", settings.email)}</div>
+          <div class="field">
+            <label for="email_subject_template">Blanket email subject template (optional)</label>
+            ${renderTokenBar("email_subject_template")}
+            <input id="email_subject_template" name="email_subject_template" type="text" maxlength="200" data-msg-template="email_subject" value="${escapeHtml(settings.email.subject_template)}" placeholder="Estimate {{number}} from {{business_name}}">
+          </div>
+          <div class="field">
+            <label for="email_template">Blanket email body template (optional)</label>
+            ${renderTokenBar("email_template")}
+            <textarea id="email_template" name="email_template" rows="4" maxlength="1500" data-msg-template="email" placeholder="Leave blank for the standard email...">${escapeHtml(settings.email.template)}</textarea>
+          </div>
+          <div class="msg-preview">
+            <span class="msg-preview-label">Email preview</span>
+            <div class="msg-preview-subject"><strong>Subject:</strong> <span data-preview-email-subject>${escapeHtml(emailPreview.subject)}</span></div>
+            <pre class="msg-preview-box" data-preview-email-body>${escapeHtml(emailPreview.body)}</pre>
+          </div>
+        </div>
+
+        <button class="btn btn-primary" type="submit">Save message settings</button>
+      </form>
+    </section>`;
+}
+
 export function renderSettingsPage({ user, savedItems, message, error, recoveryCode = "", billingReady = false }) {
   const items = savedItems
     .map(
@@ -998,6 +1153,7 @@ export function renderSettingsPage({ user, savedItems, message, error, recoveryC
       <h2 class="card-title">Business</h2>
       <form method="POST" action="/settings">
         <div class="field"><label for="business_name">Business name</label><input id="business_name" name="business_name" maxlength="120" value="${escapeHtml(user.business_name)}"></div>
+        <div class="field"><label for="business_phone">Business phone (optional)</label><input id="business_phone" name="business_phone" type="tel" maxlength="40" value="${escapeHtml(user.business_phone || "")}" placeholder="(555) 234-5678"></div>
         <div class="field"><label for="payment_instructions">Payment instructions</label><textarea id="payment_instructions" name="payment_instructions" maxlength="300">${escapeHtml(user.payment_instructions)}</textarea></div>
         <details class="pay-settings"${hasPaymentMethods(paymentMethodsFromUser(user)) ? " open" : ""}>
           <summary>How customers can pay you</summary>
@@ -1012,6 +1168,7 @@ export function renderSettingsPage({ user, savedItems, message, error, recoveryC
         <button class="btn btn-primary" type="submit">Save settings</button>
       </form>
     </section>
+    ${renderMessageSettingsCard(user)}
     <section class="card">
       <h2 class="card-title">Saved prices</h2>
       ${items || `<p class="page-lead">Save the prices you reuse so a new estimate is faster.</p>`}

@@ -352,25 +352,83 @@
   }
 
 
+  function imessageHrefFor(phone, body) {
+    const digits = smsDigits(phone);
+    return "sms:" + encodeURIComponent(digits) + "&body=" + encodeURIComponent(body);
+  }
+
+  function androidSmsHrefFor(phone, body) {
+    const digits = smsDigits(phone);
+    return "sms:" + encodeURIComponent(digits) + "?body=" + encodeURIComponent(body);
+  }
+
+  function whatsappHrefFor(phone, body) {
+    const rawDigits = String(phone || "").replace(/\D/g, "");
+    const encoded = encodeURIComponent(body);
+    if (rawDigits.length === 10) return "https://wa.me/1" + rawDigits + "?text=" + encoded;
+    if (rawDigits.length >= 11) return "https://wa.me/" + rawDigits + "?text=" + encoded;
+    return "https://api.whatsapp.com/send?text=" + encoded;
+  }
+
+  async function copyPlainText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fall through to execCommand fallback.
+    }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
   const sendCard = document.querySelector("[data-send-card]");
   if (sendCard) {
+    const docType = sendCard.getAttribute("data-doc-type") || "estimate";
     const estimateId = sendCard.getAttribute("data-estimate-id") || "";
+    const invoiceId = sendCard.getAttribute("data-invoice-id") || "";
     const phone = sendCard.getAttribute("data-phone") || "";
     const email = sendCard.getAttribute("data-email") || "";
-    const message = absoluteInText(sendCard.getAttribute("data-message") || "");
-    const subject = sendCard.getAttribute("data-subject") || "";
+    const shareUrl = absoluteUrl(sendCard.getAttribute("data-share-url") || "");
+    let smsMessage = absoluteInText(sendCard.getAttribute("data-message") || "");
+    let emailBody = absoluteInText(sendCard.getAttribute("data-email-body") || smsMessage);
+    let subject = sendCard.getAttribute("data-subject") || "";
+
     const action = sendCard.querySelector("[data-send-action]");
     const steps = sendCard.querySelector("[data-send-steps]");
     const errorBox = sendCard.querySelector("[data-send-error]");
-    const smsHref = smsHrefFor(phone, message);
-    const mailHref = mailtoHrefFor(email, subject, message);
-
-    sendCard.querySelectorAll("[data-send-step-sms], [data-banner-sms]").forEach((a) => a.setAttribute("href", smsHref));
-    sendCard.querySelectorAll("[data-send-step-mail], [data-banner-mail]").forEach((a) => a.setAttribute("href", mailHref));
+    const toastBox = sendCard.querySelector("[data-send-toast]");
+    const tweakSms = sendCard.querySelector("[data-tweak-sms]");
+    const tweakSubject = sendCard.querySelector("[data-tweak-subject]");
+    const tweakEmail = sendCard.querySelector("[data-tweak-email]");
     const banner = document.querySelector("[data-send-banner]");
-    if (banner) {
-      banner.querySelectorAll("[data-banner-sms]").forEach((a) => a.setAttribute("href", smsHref));
-      banner.querySelectorAll("[data-banner-mail]").forEach((a) => a.setAttribute("href", mailHref));
+
+    if (tweakSms) tweakSms.value = smsMessage;
+    if (tweakSubject) tweakSubject.value = subject;
+    if (tweakEmail) tweakEmail.value = emailBody;
+
+    let toastTimer = 0;
+    function showToast(msg) {
+      if (!toastBox) return;
+      toastBox.textContent = msg;
+      toastBox.hidden = false;
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(() => {
+        toastBox.hidden = true;
+      }, 4000);
     }
 
     function currentChannel() {
@@ -380,12 +438,32 @@
     }
 
     function labelFor(channel) {
+      if (docType === "invoice") return "Send by text";
       if (channel === "email") return "Send via Email";
       if (channel === "both") return "Send via Email & Text";
       return "Send via Text";
     }
 
-    function applyChannel() {
+    function syncChannelLinks() {
+      const smsHref = smsHrefFor(phone, smsMessage);
+      const imessageHref = imessageHrefFor(phone, smsMessage);
+      const androidHref = androidSmsHrefFor(phone, smsMessage);
+      const whatsappHref = whatsappHrefFor(phone, smsMessage);
+      const mailHref = mailtoHrefFor(email, subject, emailBody);
+
+      sendCard.querySelectorAll("[data-send-step-sms], [data-banner-sms]").forEach((a) => a.setAttribute("href", smsHref));
+      sendCard.querySelectorAll("[data-send-step-mail], [data-banner-mail]").forEach((a) => a.setAttribute("href", mailHref));
+      sendCard.querySelectorAll("[data-channel-imessage]").forEach((a) => a.setAttribute("href", imessageHref));
+      sendCard.querySelectorAll("[data-channel-android]").forEach((a) => a.setAttribute("href", androidHref));
+      sendCard.querySelectorAll("[data-channel-whatsapp]").forEach((a) => a.setAttribute("href", whatsappHref));
+      sendCard.querySelectorAll("[data-channel-email]").forEach((a) => a.setAttribute("href", mailHref));
+      sendCard.querySelectorAll("[data-copy-message]").forEach((btn) => btn.setAttribute("data-copy-message", smsMessage));
+
+      if (banner) {
+        banner.querySelectorAll("[data-banner-sms]").forEach((a) => a.setAttribute("href", smsHref));
+        banner.querySelectorAll("[data-banner-mail]").forEach((a) => a.setAttribute("href", mailHref));
+      }
+
       const channel = currentChannel();
       sendCard.setAttribute("data-channel", channel);
       if (action) {
@@ -396,11 +474,19 @@
       if (errorBox) errorBox.hidden = true;
     }
 
-    // Marks the estimate sent without blocking the tap, so iPhone Safari keeps the
-    // user gesture and opens Messages or Mail right away.
+    // Marks the estimate or invoice sent without blocking the tap, so iPhone Safari
+    // keeps the user gesture and opens Messages or Mail right away.
     function markSentInBackground(channel) {
-      if (!estimateId || sendCard.getAttribute("data-can-send") !== "1") return;
-      const url = "/api/estimates/" + estimateId + "/send";
+      if (sendCard.getAttribute("data-can-send") !== "1") return;
+      const url =
+        docType === "invoice"
+          ? invoiceId
+            ? "/api/invoices/" + invoiceId + "/send"
+            : ""
+          : estimateId
+            ? "/api/estimates/" + estimateId + "/send"
+            : "";
+      if (!url) return;
       const payload = JSON.stringify({ channel });
       try {
         if (navigator.sendBeacon) {
@@ -436,9 +522,29 @@
     }
 
     sendCard.querySelectorAll('input[data-send-channel]').forEach((input) => {
-      input.addEventListener("change", applyChannel);
+      input.addEventListener("change", syncChannelLinks);
     });
-    applyChannel();
+
+    if (tweakSms) {
+      tweakSms.addEventListener("input", () => {
+        smsMessage = tweakSms.value;
+        syncChannelLinks();
+      });
+    }
+    if (tweakSubject) {
+      tweakSubject.addEventListener("input", () => {
+        subject = tweakSubject.value;
+        syncChannelLinks();
+      });
+    }
+    if (tweakEmail) {
+      tweakEmail.addEventListener("input", () => {
+        emailBody = tweakEmail.value;
+        syncChannelLinks();
+      });
+    }
+
+    syncChannelLinks();
 
     if (action) {
       action.addEventListener("click", () => {
@@ -449,16 +555,219 @@
       });
     }
 
+    sendCard.querySelectorAll("[data-channel-launch]").forEach((el) => {
+      const via = el.getAttribute("data-channel-launch") || "";
+      if (el.hasAttribute("data-channel-messenger")) {
+        el.addEventListener("click", () => {
+          copyPlainText(smsMessage).then((ok) => {
+            showToast(ok ? "Message copied — paste in Messenger to send." : "Opened Messenger. Copy the message above to paste.");
+          });
+          markSentInBackground("messenger");
+        });
+      } else if (el.hasAttribute("data-copy-message")) {
+        el.addEventListener("click", async () => {
+          const ok = await copyPlainText(smsMessage);
+          const original = el.textContent;
+          el.textContent = ok ? "Copied" : "Copy failed";
+          if (ok) showToast("Message copied to clipboard.");
+          markSentInBackground("copy");
+          window.setTimeout(() => {
+            el.textContent = original;
+          }, 1800);
+        });
+      } else if (el.hasAttribute("data-native-share")) {
+        if (typeof navigator.share === "function") {
+          el.hidden = false;
+          el.addEventListener("click", async () => {
+            try {
+              await navigator.share({
+                title: subject || "KovaQuote",
+                text: smsMessage,
+                url: shareUrl || undefined,
+              });
+              markSentInBackground("native_share");
+            } catch {
+              // User cancelled native share sheet.
+            }
+          });
+        }
+      } else {
+        el.addEventListener("click", () => {
+          if (via) markSentInBackground(via);
+        });
+      }
+    });
+
     document.querySelectorAll("[data-send-launch], [data-send-step-sms], [data-send-step-mail], [data-send-copy]").forEach((el) => {
       el.addEventListener("click", () => {
+        const explicit = el.getAttribute("data-send-launch") || "";
         const bannerChannel = banner ? banner.getAttribute("data-channel") : "";
-        markSentInBackground(bannerChannel || currentChannel());
+        markSentInBackground(explicit || bannerChannel || currentChannel());
       });
     });
 
     if (banner && steps && banner.getAttribute("data-channel") === "both") {
       steps.hidden = false;
     }
+  }
+
+  // Live preview + placeholder insertion for Customer Message Settings
+  const msgSettingsRoot = document.querySelector("[data-message-settings]");
+  if (msgSettingsRoot) {
+    const bizNameInput = document.getElementById("business_name");
+    const bizPhoneInput = document.getElementById("business_phone");
+    const smsPreviewEl = msgSettingsRoot.querySelector("[data-preview-sms]");
+    const emailSubjectPreviewEl = msgSettingsRoot.querySelector("[data-preview-email-subject]");
+    const emailBodyPreviewEl = msgSettingsRoot.querySelector("[data-preview-email-body]");
+    const smsTemplateEl = msgSettingsRoot.querySelector('[data-msg-template="sms"]');
+    const emailSubjectTemplateEl = msgSettingsRoot.querySelector('[data-msg-template="email_subject"]');
+    const emailTemplateEl = msgSettingsRoot.querySelector('[data-msg-template="email"]');
+
+    function readToggle(prefix, key) {
+      const box = msgSettingsRoot.querySelector(`input[data-msg-toggle="${prefix}:${key}"]`);
+      return box ? box.checked : false;
+    }
+
+    function sampleContext() {
+      const businessName =
+        (bizNameInput && bizNameInput.value.trim()) ||
+        msgSettingsRoot.getAttribute("data-business-name") ||
+        "Your Shop";
+      const businessPhone =
+        (bizPhoneInput && bizPhoneInput.value.trim()) ||
+        msgSettingsRoot.getAttribute("data-business-phone") ||
+        "(555) 234-5678";
+      return {
+        customer_name: "Alex Rivera",
+        business_name: businessName,
+        business_phone: businessPhone,
+        number: "#1042",
+        job_title: "Kitchen sink & shutoff valve",
+        job_site: "77 Elm St",
+        total: "$450.00",
+        valid_until: "Jan 15, 2027",
+        due_date: "Due upon completion",
+        notes: "Permit fees not included",
+        quote_link: "https://kovaquote.com/e/sample-link",
+        doc_type: "estimate",
+      };
+    }
+
+    function applyPreviewTemplate(template, ctx, cfg) {
+      const map = {
+        customer_name: ctx.customer_name,
+        business_name: ctx.business_name,
+        job_title: ctx.job_title,
+        quote_link: cfg.include_link ? ctx.quote_link : "",
+        invoice_link: cfg.include_link ? ctx.quote_link : "",
+        link: cfg.include_link ? ctx.quote_link : "",
+        total: cfg.include_price ? ctx.total : "",
+        price: cfg.include_price ? ctx.total : "",
+        job_site: cfg.include_job_site ? ctx.job_site : "",
+        address: cfg.include_job_site ? ctx.job_site : "",
+        number: cfg.include_number ? ctx.number : "",
+        valid_until: cfg.include_date ? ctx.valid_until : "",
+        due_date: cfg.include_date ? ctx.valid_until : "",
+        business_phone: cfg.include_business_phone ? ctx.business_phone : "",
+        notes: cfg.include_notes ? ctx.notes : "",
+        doc_type: ctx.doc_type,
+      };
+      return String(template)
+        .replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key) => {
+          const k = String(key).toLowerCase();
+          return Object.prototype.hasOwnProperty.call(map, k) ? map[k] : "";
+        })
+        .split("\n")
+        .map((line) => line.replace(/[ \t]{2,}/g, " ").trimEnd())
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    }
+
+    function defaultPreviewBody(ctx, cfg) {
+      const intro = cfg.include_number
+        ? `Hi ${ctx.customer_name}, here is estimate ${ctx.number} from ${ctx.business_name}.`
+        : `Hi ${ctx.customer_name}, here is your estimate from ${ctx.business_name}.`;
+      const lines = [intro];
+      if (cfg.include_notes) {
+        lines.push(`Job: ${ctx.job_title}`);
+        lines.push(`Notes: ${ctx.notes}`);
+      }
+      if (cfg.include_job_site) lines.push(`Job site: ${ctx.job_site}`);
+      if (cfg.include_price) lines.push(`Total: ${ctx.total}`);
+      if (cfg.include_date) lines.push(`Valid until: ${ctx.valid_until}`);
+      if (cfg.include_business_phone && ctx.business_phone) lines.push(`Questions? Call or text ${ctx.business_phone}`);
+      if (cfg.include_link) lines.push(`Review and approve it here: ${ctx.quote_link}`);
+      return lines.join("\n");
+    }
+
+    function updateMessagePreviews() {
+      const ctx = sampleContext();
+      const smsCfg = {
+        include_price: readToggle("sms", "include_price"),
+        include_job_site: readToggle("sms", "include_job_site"),
+        include_number: readToggle("sms", "include_number"),
+        include_date: readToggle("sms", "include_date"),
+        include_business_phone: readToggle("sms", "include_business_phone"),
+        include_notes: readToggle("sms", "include_notes"),
+        include_link: readToggle("sms", "include_link"),
+      };
+      const emailCfg = {
+        include_price: readToggle("email", "include_price"),
+        include_job_site: readToggle("email", "include_job_site"),
+        include_number: readToggle("email", "include_number"),
+        include_date: readToggle("email", "include_date"),
+        include_business_phone: readToggle("email", "include_business_phone"),
+        include_notes: readToggle("email", "include_notes"),
+        include_link: readToggle("email", "include_link"),
+      };
+
+      const smsTpl = smsTemplateEl ? smsTemplateEl.value.trim() : "";
+      const emailSubjTpl = emailSubjectTemplateEl ? emailSubjectTemplateEl.value.trim() : "";
+      const emailBodyTpl = emailTemplateEl ? emailTemplateEl.value.trim() : "";
+
+      if (smsPreviewEl) {
+        smsPreviewEl.textContent = smsTpl ? applyPreviewTemplate(smsTpl, ctx, smsCfg) : defaultPreviewBody(ctx, smsCfg);
+      }
+      if (emailSubjectPreviewEl) {
+        emailSubjectPreviewEl.textContent = emailSubjTpl
+          ? applyPreviewTemplate(emailSubjTpl, ctx, emailCfg)
+          : emailCfg.include_number
+            ? `Estimate ${ctx.number} from ${ctx.business_name}`
+            : `Estimate from ${ctx.business_name}`;
+      }
+      if (emailBodyPreviewEl) {
+        emailBodyPreviewEl.textContent = emailBodyTpl
+          ? applyPreviewTemplate(emailBodyTpl, ctx, emailCfg)
+          : defaultPreviewBody(ctx, emailCfg);
+      }
+    }
+
+    msgSettingsRoot.querySelectorAll("input[data-msg-toggle], [data-msg-template]").forEach((el) => {
+      el.addEventListener("input", updateMessagePreviews);
+      el.addEventListener("change", updateMessagePreviews);
+    });
+    if (bizNameInput) bizNameInput.addEventListener("input", updateMessagePreviews);
+    if (bizPhoneInput) bizPhoneInput.addEventListener("input", updateMessagePreviews);
+
+    msgSettingsRoot.querySelectorAll("[data-insert-token]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const token = btn.getAttribute("data-insert-token") || "";
+        const targetId = btn.getAttribute("data-insert-target") || "";
+        const target = document.getElementById(targetId);
+        if (!target || !token) return;
+        const start = target.selectionStart ?? target.value.length;
+        const end = target.selectionEnd ?? target.value.length;
+        target.value = target.value.slice(0, start) + token + target.value.slice(end);
+        target.focus();
+        if (typeof target.setSelectionRange === "function") {
+          target.setSelectionRange(start + token.length, start + token.length);
+        }
+        updateMessagePreviews();
+      });
+    });
+
+    updateMessagePreviews();
   }
 
   function formatMoney(cents) {

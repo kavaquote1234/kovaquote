@@ -86,6 +86,7 @@ import {
   setInvoiceStatus,
   signupSourceCounts,
   updateEstimate,
+  updateMessageSettings,
   updateUserSettings,
 } from "./store.js";
 import { renderHomePage as renderMarketingHomePage } from "../views/marketing/home.js";
@@ -1103,7 +1104,7 @@ export async function handleRequest(request) {
       }
     }
 
-    const apiInvMatch = pathname.match(/^\/api\/invoices\/(\d+)(?:\/(mark-paid|mark-unpaid|mark-sent|reminded))?$/);
+    const apiInvMatch = pathname.match(/^\/api\/invoices\/(\d+)(?:\/(mark-paid|mark-unpaid|mark-sent|send|reminded))?$/);
     if (apiInvMatch) {
       const invId = Number(apiInvMatch[1]);
       const sub = apiInvMatch[2];
@@ -1123,9 +1124,12 @@ export async function handleRequest(request) {
         if (!inv) return applyHeaders(json({ error: "Not found." }, 404), request);
         return applyHeaders(json({ invoice: inv }), request);
       }
-      if (sub === "mark-sent" && method === "POST") {
-        const inv = await markInvoiceSent(user.id, invId);
+      if ((sub === "mark-sent" || sub === "send") && method === "POST") {
+        const body = await readBody(request);
+        const channel = body.channel ?? body.send_via ?? "";
+        const inv = await markInvoiceSent(user.id, invId, channel);
         if (!inv) return applyHeaders(json({ error: "Not found." }, 404), request);
+        trackServerEvent(request, { userId: user.id, eventName: "invoice_sent", path: pathname, label: inv.sent_via || channel || "link", metadata: { invoiceId: inv.id, via: inv.sent_via || channel } });
         return applyHeaders(json({ invoice: inv }), request);
       }
       if (sub === "reminded" && method === "POST") {
@@ -1278,8 +1282,11 @@ export async function handleRequest(request) {
         return applyHeaders(redirect(`/invoices/${inv.id}`), request);
       }
       if (sub === "send" && method === "POST") {
-        const inv = await markInvoiceSent(user.id, invId);
+        const body = await readBody(request);
+        const channel = body.channel ?? body.send_via ?? "";
+        const inv = await markInvoiceSent(user.id, invId, channel);
         if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        trackServerEvent(request, { userId: user.id, eventName: "invoice_sent", path: pathname, label: inv.sent_via || channel || "link", metadata: { invoiceId: inv.id, via: inv.sent_via || channel } });
         return applyHeaders(redirect(`/invoices/${inv.id}`), request);
       }
       if (sub === "reminded" && method === "POST") {
@@ -1305,6 +1312,7 @@ export async function handleRequest(request) {
           const payKeys = ["pay_venmo", "pay_cashapp", "pay_paypal", "pay_zelle", "pay_links"];
           const updated = await updateUserSettings(user.id, {
             businessName: body.business_name,
+            businessPhone: body.business_phone,
             paymentInstructions: body.payment_instructions,
             timezone: body.timezone,
             paymentMethods: payKeys.some((key) => Object.prototype.hasOwnProperty.call(body, key))
@@ -1323,6 +1331,46 @@ export async function handleRequest(request) {
           const savedItems = await listSavedItems(user.id);
           return applyHeaders(html(renderSettingsPage({ user, savedItems, billingReady, error: err.message }), 400), request);
         }
+      }
+    }
+
+    if (pathname === "/api/settings/messages") {
+      if (method === "GET") {
+        return applyHeaders(
+          json({ message_settings: user.message_settings, business_phone: user.business_phone }),
+          request,
+        );
+      }
+      if (method === "POST" || method === "PATCH" || method === "PUT") {
+        const body = await readBody(request);
+        try {
+          const updated = await updateMessageSettings(user.id, body);
+          return applyHeaders(
+            json({ message_settings: updated.message_settings, business_phone: updated.business_phone }),
+            request,
+          );
+        } catch (err) {
+          return applyHeaders(json({ error: err.message }, 400), request);
+        }
+      }
+    }
+
+    if (pathname === "/settings/messages" && method === "POST") {
+      const body = await readBody(request);
+      try {
+        const updated = await updateMessageSettings(user.id, body);
+        const savedItems = await listSavedItems(user.id);
+        const notice = body.reset ? "Message settings reset to default." : "Message settings saved.";
+        return applyHeaders(
+          html(renderSettingsPage({ user: updated, savedItems, billingReady, message: notice })),
+          request,
+        );
+      } catch (err) {
+        const savedItems = await listSavedItems(user.id);
+        return applyHeaders(
+          html(renderSettingsPage({ user, savedItems, billingReady, error: err.message }), 400),
+          request,
+        );
       }
     }
 
