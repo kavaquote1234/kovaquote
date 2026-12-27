@@ -204,16 +204,16 @@ export function assertSafeWrite(request) {
   }
 }
 
-export async function readRawBody(request) {
+export async function readRawBody(request, maxBytes = MAX_BODY_BYTES) {
   const declaredLen = Number(request.headers.get("content-length") || "0");
-  if (Number.isFinite(declaredLen) && declaredLen > MAX_BODY_BYTES) {
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
     const err = new Error("Request body too large.");
     err.statusCode = 413;
     throw err;
   }
   if (!request.body || typeof request.body.getReader !== "function") {
     const buf = Buffer.from(await request.arrayBuffer());
-    if (buf.length > MAX_BODY_BYTES) {
+    if (buf.length > maxBytes) {
       const err = new Error("Request body too large.");
       err.statusCode = 413;
       throw err;
@@ -229,7 +229,7 @@ export async function readRawBody(request) {
       if (done) break;
       const chunk = Buffer.from(value);
       total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
+      if (total > maxBytes) {
         await reader.cancel().catch(() => {});
         const err = new Error("Request body too large.");
         err.statusCode = 413;

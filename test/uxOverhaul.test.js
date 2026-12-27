@@ -48,7 +48,8 @@ async function signupAndLogin(email, business) {
     method: "POST",
     form: { email, password: "strongpassword123", business_name: business },
   });
-  assert.equal(signup.status, 200);
+  assert.equal(signup.status, 303);
+    assert.equal(signup.headers.get("location"), "/setup?step=1");
   const login = await send("/login", { method: "POST", form: { email, password: "strongpassword123" } });
   assert.equal(login.status, 303);
   const cookie = sessionCookie(login);

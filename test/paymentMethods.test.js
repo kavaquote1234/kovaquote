@@ -60,7 +60,7 @@ async function signup(email, businessName = "Summit Plumbing LLC") {
       password: "Password123!",
     },
   });
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 303);
   const login = await send("/login", {
     method: "POST",
     form: { email, password: "Password123!" },

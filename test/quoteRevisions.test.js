@@ -59,7 +59,7 @@ async function signup(email, businessName) {
       business_name: businessName,
     },
   });
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 303);
   const login = await send("/login", {
     method: "POST",
     form: { email, password: "strong-password-123" },

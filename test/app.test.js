@@ -247,8 +247,8 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       method: "POST",
       form: { email, password: "correct-horse", business_name: business },
     });
-    assert.equal(signup.status, 200);
-    assert.match(signup.text, /recovery-code/);
+    assert.equal(signup.status, 303);
+    assert.equal(signup.headers.get("location"), "/setup?step=1");
     const login = await req("/login", {
       method: "POST",
       json: { email, password: "correct-horse" },
@@ -448,9 +448,12 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       method: "POST",
       form: { email: "same@example.com", password: "another-password", business_name: "Two" },
     });
-    assert.equal(first.status, 200);
-    assert.match(first.text, /Save this recovery code/);
-    assert.match(first.text, /recovery-code/);
+    assert.equal(first.status, 303);
+    assert.equal(first.headers.get("location"), "/setup?step=1");
+    const firstCookie = cookieFrom({ headers: first.headers });
+    const firstSetup = await req("/setup?step=1", { cookie: firstCookie });
+    assert.match(firstSetup.text, /Save this recovery code/);
+    assert.match(firstSetup.text, /recovery-code/);
     assert.equal(second.status, 303);
     assert.equal(second.headers.get("location"), "/login?notice=signup");
     const notice = await req("/login?notice=signup");
@@ -1277,7 +1280,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     });
     assert.equal(approved.status, 200);
     assert.match(approved.text, /Approved by Elena Alvarez on /);
-    assert.match(approved.text, /UTC/);
+    assert.match(approved.text, /\b(PT|ET|CT|MT|UTC)\b/);
     assert.match(approved.text, /View accepted version/);
     assert.doesNotMatch(approved.text, /Changed after approval/);
     assert.doesNotMatch(approved.text, /legal proof|legally binding/i);
@@ -2229,7 +2232,8 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
       method: "POST",
       form: { email: "recover@example.com", password: "correct-horse", business_name: "Recover Co" },
     });
-    const code = (signup.text.match(/class="recovery-code num">([^<]+)</) || [])[1];
+    const setup = await req("/setup?step=1", { cookie: cookieFrom({ headers: signup.headers }) });
+    const code = (setup.text.match(/class="recovery-code num">([^<]+)</) || [])[1];
     assert.ok(code);
 
     const forgot = await req("/forgot");
@@ -2283,7 +2287,8 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
         referrer_host: "news.example",
       },
     });
-    assert.equal(signup.status, 200);
+    assert.equal(signup.status, 303);
+    assert.equal(signup.headers.get("location"), "/setup?step=1");
     const rows = await sql(
       "SELECT utm_source, utm_medium, utm_campaign, referrer_host, created_at FROM users WHERE email = $1",
       ["source@example.com"],
@@ -2492,10 +2497,10 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
     assert.match(detail.text, /Pat &lt;Lee&gt;/);
     assert.match(detail.text, /\(512\) 555-0142/);
     assert.match(detail.text, /pat@example\.com/);
-    assert.match(detail.text, /id="send-action-btn"/);
+    assert.match(detail.text, /Copy Quote Link/);
     assert.match(detail.text, /href="sms:/);
     assert.match(detail.text, /href="mailto:/);
-    assert.match(detail.text, /Copy Link/);
+    assert.match(detail.text, /Text \(SMS\)/);
     const draftApi = await req(`/api/estimates/${id}`, { cookie });
     assert.equal(draftApi.json().estimate.status, "draft");
     assert.equal(draftApi.json().estimate.job_site, "124 Oak St, Austin TX <b>gate</b>");

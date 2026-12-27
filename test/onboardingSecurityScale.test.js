@@ -62,10 +62,14 @@ describe("Post-Signup 5-Step Guided Setup Wizard, Security Hardening & Scale", (
       method: "POST",
       form: { email: "wizard-pro@example.com", password: "strongpassword123", business_name: "Summit Care LLC" },
     });
-    assert.equal(signup.status, 200);
-    assert.match(signup.text, /Step 1 of 5/);
-    assert.match(signup.text, /Save this recovery code/);
-    assert.match(signup.text, /class="recovery-code num">/);
+    assert.equal(signup.status, 303);
+    assert.equal(signup.headers.get("location"), "/setup?step=1");
+    const cookieAfterSignup = extractCookie(signup);
+    const setup1 = await send("/setup?step=1", { cookie: cookieAfterSignup });
+    assert.equal(setup1.status, 200);
+    assert.match(setup1.text, /Step 1 of 5/);
+    assert.match(setup1.text, /Save this recovery code/);
+    assert.match(setup1.text, /class="recovery-code num">/);
     const cookie = extractCookie(signup);
     assert.ok(cookie, "signup should set session cookie immediately");
 
@@ -267,7 +271,8 @@ describe("Post-Signup 5-Step Guided Setup Wizard, Security Hardening & Scale", (
 
   it("enforces session regeneration on login, security headers, CSRF, XSS escaping, compression, and bounded rate limits", async () => {
     const s = await send("/signup", { method: "POST", https: true, form: { email: "sec@example.com", password: "password1234", business_name: "<script>alert(1)</script> Co" } });
-    assert.equal(s.status, 200);
+    assert.equal(s.status, 303);
+    assert.equal(s.headers.get("location"), "/setup?step=1");
     assert.doesNotMatch(s.text, /<script>alert\(1\)<\/script>/);
     const oldCookie = extractCookie(s);
     const setCookie = s.headers.get("set-cookie") || "";

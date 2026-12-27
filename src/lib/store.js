@@ -26,6 +26,7 @@ import {
 import { sql, withTransaction } from "./db.js";
 import {
   computeDocumentTotals,
+  formatTaxPercent,
   parseDepositToCents,
   parseDiscountToCents,
   parseMoneyToCents,
@@ -87,7 +88,7 @@ function safeJsonObject(value, fallback = null) {
 }
 
 const USER_COLUMNS =
-  "id, email, business_name, business_phone, business_email, service_trade, default_tax_bps, default_expiry_days, default_terms, onboarding_step, onboarding_completed_at, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, payment_methods, esignature_default, onboarding_dismissed, next_doc_number, plan, timezone, timezone_confirmed, stripe_customer_id, stripe_subscription_id, utm_source, utm_medium, utm_campaign, referrer_host, created_at";
+  "id, email, business_name, business_phone, business_email, service_trade, default_tax_bps, default_expiry_days, default_terms, onboarding_step, onboarding_completed_at, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, payment_methods, esignature_default, onboarding_dismissed, next_doc_number, plan, timezone, timezone_confirmed, logo_data_url, stripe_customer_id, stripe_subscription_id, utm_source, utm_medium, utm_campaign, referrer_host, created_at";
 
 function publicUser(row) {
   if (!row) return null;
@@ -117,6 +118,7 @@ function publicUser(row) {
     plan: row.plan || "free",
     timezone: row.timezone || "",
     timezone_confirmed: asBool(row.timezone_confirmed),
+    logo_data_url: row.logo_data_url || "",
     stripe_customer_id: row.stripe_customer_id || "",
     stripe_subscription_id: row.stripe_subscription_id || "",
     utm_source: row.utm_source || "",
@@ -614,23 +616,44 @@ export async function consumePasswordReset(token, newPassword) {
   return getUserById(userId);
 }
 
-export async function createSession(userId) {
+export async function createSession(userId, { recoveryFlash = "" } = {}) {
   const token = generateSessionToken();
   const tokenHash = hashSessionToken(token);
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 86400_000).toISOString();
-  await sql("INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1, $2, $3)", [
+  await sql("INSERT INTO sessions (user_id, token_hash, expires_at, recovery_flash) VALUES ($1, $2, $3, $4)", [
     userId,
     tokenHash,
     expiresAt,
+    String(recoveryFlash || "").slice(0, 80),
   ]);
   return { token, expiresAt };
+}
+
+export async function consumeRecoveryFlash(token) {
+  if (!token) return "";
+  const tokenHash = hashSessionToken(token);
+  const rows = await sql(
+    `WITH prev AS (
+       SELECT token_hash, recovery_flash
+       FROM sessions
+       WHERE token_hash = $1 AND recovery_flash <> ''
+       FOR UPDATE
+     )
+     UPDATE sessions s
+     SET recovery_flash = ''
+     FROM prev
+     WHERE s.token_hash = prev.token_hash
+     RETURNING prev.recovery_flash`,
+    [tokenHash],
+  );
+  return rows[0]?.recovery_flash || "";
 }
 
 export async function getUserBySessionToken(token) {
   if (!token) return null;
   const tokenHash = hashSessionToken(token);
   const rows = await sql(
-    `SELECT u.id, u.email, u.business_name, u.business_phone, u.business_email, u.service_trade, u.default_tax_bps, u.default_expiry_days, u.default_terms, u.onboarding_step, u.onboarding_completed_at, u.message_settings, u.payment_instructions, u.pay_venmo, u.pay_cashapp, u.pay_paypal, u.pay_zelle, u.pay_links, u.payment_methods, u.esignature_default, u.onboarding_dismissed, u.next_doc_number, u.plan, u.timezone, u.timezone_confirmed, u.stripe_customer_id, u.stripe_subscription_id, u.utm_source, u.utm_medium, u.utm_campaign, u.referrer_host, u.created_at, s.expires_at
+    `SELECT u.id, u.email, u.business_name, u.business_phone, u.business_email, u.service_trade, u.default_tax_bps, u.default_expiry_days, u.default_terms, u.onboarding_step, u.onboarding_completed_at, u.message_settings, u.payment_instructions, u.pay_venmo, u.pay_cashapp, u.pay_paypal, u.pay_zelle, u.pay_links, u.payment_methods, u.esignature_default, u.onboarding_dismissed, u.next_doc_number, u.plan, u.timezone, u.timezone_confirmed, u.logo_data_url, u.stripe_customer_id, u.stripe_subscription_id, u.utm_source, u.utm_medium, u.utm_campaign, u.referrer_host, u.created_at, s.expires_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1`,
@@ -869,6 +892,38 @@ export const TRADE_STARTER_PRESETS = {
       { description: "Deck or Patio Wash", unit: "job", price: "190.00" },
     ],
   },
+  roofing: {
+    label: "Roofing",
+    items: [
+      { description: "Roof Inspection & Estimate Visit", unit: "visit", price: "0.00" },
+      { description: "Shingle Repair", unit: "job", price: "350.00" },
+      { description: "Gutter Cleaning", unit: "job", price: "175.00" },
+    ],
+  },
+  auto_detailing: {
+    label: "Auto Detailing",
+    items: [
+      { description: "Interior Detail", unit: "vehicle", price: "150.00" },
+      { description: "Exterior Wash & Wax", unit: "vehicle", price: "95.00" },
+      { description: "Full Detail", unit: "vehicle", price: "250.00" },
+    ],
+  },
+  junk_removal: {
+    label: "Junk Removal",
+    items: [
+      { description: "Single Item Pickup", unit: "item", price: "75.00" },
+      { description: "Half Truck Load", unit: "load", price: "250.00" },
+      { description: "Full Truck Load", unit: "load", price: "450.00" },
+    ],
+  },
+  general_contracting: {
+    label: "General Contracting",
+    items: [
+      { description: "Project Consultation", unit: "visit", price: "125.00" },
+      { description: "Labor", unit: "hour", price: "85.00" },
+      { description: "Small Repair Project", unit: "job", price: "450.00" },
+    ],
+  },
 };
 
 export async function updateSetupProfile(
@@ -1092,7 +1147,13 @@ export async function getEstimateForOwner(ownerId, estimateId) {
   const rows = await sql(
     `SELECT e.*, i.id AS invoice_id, i.status AS invoice_status, i.paid_at AS invoice_paid_at
      FROM estimates e
-     LEFT JOIN invoices i ON i.estimate_id = e.id AND i.owner_id = e.owner_id
+     LEFT JOIN LATERAL (
+       SELECT id, status, paid_at
+       FROM invoices
+       WHERE estimate_id = e.id AND owner_id = e.owner_id
+       ORDER BY id ASC
+       LIMIT 1
+     ) i ON TRUE
      WHERE e.id = $1 AND e.owner_id = $2`,
     [estimateId, ownerId],
   );
@@ -1101,6 +1162,16 @@ export async function getEstimateForOwner(ownerId, estimateId) {
   est.items = await getEstimateItems(est.id);
   if (est.invoice_status === "paid" && !est.invoice_paid_at) est.invoice_status = "unpaid";
   est.approval_records = await listApprovalRecordsForOwner(ownerId, est.id);
+  const linked = await sql(
+    "SELECT id, invoice_kind, total_cents, status FROM invoices WHERE estimate_id = $1 AND owner_id = $2 ORDER BY id ASC",
+    [est.id, ownerId],
+  );
+  est.linked_invoices = linked.map((row) => ({
+    id: asInt(row.id),
+    invoice_kind: row.invoice_kind || "full",
+    total_cents: asInt(row.total_cents || 0),
+    status: row.status,
+  }));
   return est;
 }
 
@@ -1126,14 +1197,60 @@ export async function getApprovalRecordForOwner(ownerId, estimateId, recordId = 
   return { estimate, record, records };
 }
 
+function usageMonthKey(source = {}, now = new Date()) {
+  return monthStartIso(source, now).slice(0, 7);
+}
+
+async function readMonthlyEstimateUsage(query, ownerId, source, now = new Date()) {
+  const yearMonth = usageMonthKey(source, now);
+  const start = monthStartIso(source, now);
+  const existing = await query(
+    "SELECT used_count FROM monthly_estimate_usage WHERE user_id = $1 AND year_month = $2",
+    [ownerId, yearMonth],
+  );
+  const live = await query(
+    "SELECT COUNT(*)::int AS n FROM estimates WHERE owner_id = $1 AND created_at >= $2",
+    [ownerId, start],
+  );
+  const liveCount = asInt(live[0]?.n || 0);
+  if (!existing[0]) {
+    await query(
+      `INSERT INTO monthly_estimate_usage (user_id, year_month, used_count)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (user_id, year_month) DO NOTHING`,
+      [ownerId, yearMonth, liveCount],
+    );
+    const again = await query(
+      "SELECT used_count FROM monthly_estimate_usage WHERE user_id = $1 AND year_month = $2",
+      [ownerId, yearMonth],
+    );
+    return Math.max(asInt(again[0]?.used_count || 0), liveCount);
+  }
+  const stored = asInt(existing[0].used_count || 0);
+  if (liveCount > stored) {
+    await query(
+      "UPDATE monthly_estimate_usage SET used_count = $3, updated_at = NOW() WHERE user_id = $1 AND year_month = $2 AND used_count < $3",
+      [ownerId, yearMonth, liveCount],
+    );
+    return liveCount;
+  }
+  return stored;
+}
+
+async function incrementMonthlyEstimateUsage(query, ownerId, source, now = new Date()) {
+  // The counter row is created before the estimate insert. Do not recount live rows here,
+  // or the newly inserted estimate would be counted twice.
+  const yearMonth = usageMonthKey(source, now);
+  await query(
+    "UPDATE monthly_estimate_usage SET used_count = used_count + 1, updated_at = NOW() WHERE user_id = $1 AND year_month = $2",
+    [ownerId, yearMonth],
+  );
+}
+
 export async function countEstimatesThisMonth(user, now = new Date()) {
   const ownerId = typeof user === "object" ? user.id : user;
   const source = typeof user === "object" ? user : {};
-  const rows = await sql(
-    "SELECT COUNT(*)::int AS n FROM estimates WHERE owner_id = $1 AND created_at >= $2",
-    [ownerId, monthStartIso(source, now)],
-  );
-  return asInt(rows[0]?.n || 0);
+  return readMonthlyEstimateUsage(sql, ownerId, source, now);
 }
 
 export async function getPlanUsage(user) {
@@ -1220,18 +1337,13 @@ export async function createEstimate(user, payload = {}) {
     );
     const lockedUser = numRows[0] || {};
     const livePlan = lockedUser.plan || "free";
+    const usageSource = {
+      timezone: lockedUser.timezone || "",
+      timezone_confirmed: asBool(lockedUser.timezone_confirmed),
+    };
+    const usedThisMonth = await readMonthlyEstimateUsage(tx.sql, user.id, usageSource, new Date());
     if (livePlan !== "monthly" && livePlan !== "yearly") {
-      const countRows = await tx.sql(
-        "SELECT COUNT(*)::int AS n FROM estimates WHERE owner_id = $1 AND created_at >= $2",
-        [
-          user.id,
-          monthStartIso(
-            { timezone: lockedUser.timezone || "", timezone_confirmed: asBool(lockedUser.timezone_confirmed) },
-            new Date(),
-          ),
-        ],
-      );
-      if (asInt(countRows[0]?.n || 0) >= FREE_ESTIMATE_LIMIT) {
+      if (usedThisMonth >= FREE_ESTIMATE_LIMIT) {
         const err = new Error(
           `The free plan includes ${FREE_ESTIMATE_LIMIT} estimates each month. You have used all ${FREE_ESTIMATE_LIMIT} for this month. Monthly is ${PLAN_MONTHLY_PRICE}/month and Yearly is ${PLAN_YEARLY_PRICE}/year for unlimited estimates.`,
         );
@@ -1281,6 +1393,7 @@ export async function createEstimate(user, payload = {}) {
       ],
     );
     const estimateId = asInt(inserted[0].id);
+    await incrementMonthlyEstimateUsage(tx.sql, user.id, usageSource, new Date());
     for (let idx = 0; idx < totals.items.length; idx++) {
       const item = totals.items[idx];
       await tx.sql(
@@ -1505,7 +1618,7 @@ export async function duplicateEstimate(user, estimateId) {
     notes: source.notes,
     payment_instructions: source.payment_instructions,
     valid_until: source.valid_until,
-    tax_percent: source.tax_rate_bps ? String(source.tax_rate_bps / 100) : "0",
+    tax_percent: source.tax_rate_bps ? formatTaxPercent(source.tax_rate_bps) : "0",
     discount: source.discount_cents ? (source.discount_cents / 100).toFixed(2) : "",
     deposit: source.deposit_cents ? (source.deposit_cents / 100).toFixed(2) : "",
     esignature_enabled: source.esignature_enabled,
@@ -1545,7 +1658,7 @@ export async function getPublicEstimateByToken(token) {
             e.changed_after_approval, e.revision, e.esignature_enabled, e.pending_diff_json,
             e.decline_note, e.declined_at,
             e.sent_at, e.approved_at, e.approved_by_name, e.change_request_note, e.change_requested_at,
-            u.business_name, u.timezone, u.timezone_confirmed
+            u.business_name, u.timezone, u.timezone_confirmed, u.logo_data_url
      FROM estimates e
      JOIN users u ON u.id = e.owner_id
      WHERE e.share_token = $1`,
@@ -1561,6 +1674,7 @@ export async function getPublicEstimateByToken(token) {
     ...publicDoc,
     items,
     business_name: row.business_name,
+    logo_data_url: row.logo_data_url || "",
     timezone: row.timezone || "",
     timezone_confirmed: asBool(row.timezone_confirmed),
     approval_records: records.map(({ snapshot, owner_id, estimate_id, signer_ip, signer_user_agent, signature_drawn, ...rest }) => rest),
@@ -1798,7 +1912,7 @@ export async function getInvoiceForOwner(ownerId, invoiceId) {
   return inv;
 }
 
-export async function convertEstimateToInvoice(ownerId, estimateId) {
+export async function convertEstimateToInvoice(ownerId, estimateId, kind = "full") {
   const user = await getUserById(ownerId);
   const outcome = await withTransaction(async (tx) => {
     const rows = await tx.sql("SELECT * FROM estimates WHERE id = $1 AND owner_id = $2 FOR UPDATE", [
@@ -1809,13 +1923,34 @@ export async function convertEstimateToInvoice(ownerId, estimateId) {
     if (!est) return { missing: true };
     est.items = await getEstimateItems(est.id, tx.sql);
 
-    const existingInv = await tx.sql("SELECT id FROM invoices WHERE estimate_id = $1 AND owner_id = $2", [
-      estimateId,
-      ownerId,
-    ]);
-    if (existingInv[0]) return { invoiceId: asInt(existingInv[0].id) };
+    const requested = kind === "deposit" || kind === "balance" ? kind : "full";
+    const existingInv = await tx.sql(
+      "SELECT id, invoice_kind, total_cents FROM invoices WHERE estimate_id = $1 AND owner_id = $2 ORDER BY id ASC",
+      [estimateId, ownerId],
+    );
+    const depositAmount = est.deposit_cents == null ? 0 : asInt(est.deposit_cents);
+    const invoicedTotal = existingInv.reduce((sum, row) => sum + asInt(row.total_cents || 0), 0);
+    if (requested === "full" && existingInv[0] && existingInv.every((row) => (row.invoice_kind || "full") === "full")) {
+      return { invoiceId: asInt(existingInv[0].id) };
+    }
+    if (requested === "deposit") {
+      if (!(depositAmount > 0 && depositAmount < est.total_cents)) {
+        throw new Error("A deposit invoice needs a deposit greater than $0 and less than the quote total.");
+      }
+      if (existingInv.length) throw new Error("This quote already has an invoice.");
+    }
+    if (requested === "balance") {
+      const hasDeposit = existingInv.some((row) => row.invoice_kind === "deposit");
+      const hasBalance = existingInv.some((row) => row.invoice_kind === "balance" || row.invoice_kind === "full");
+      if (!hasDeposit) throw new Error("Create a deposit invoice before the remaining balance invoice.");
+      if (hasBalance) throw new Error("The remaining balance invoice already exists.");
+      if (est.total_cents - invoicedTotal <= 0) throw new Error("There is no remaining balance to invoice.");
+    }
+    if (requested === "full" && existingInv.length) {
+      throw new Error("This quote already has an invoice.");
+    }
 
-    if (est.status !== "accepted") {
+    if (est.status !== "accepted" && !(requested === "balance" && est.status === "invoiced")) {
       throw new Error("Only an approved estimate can become an invoice.");
     }
     if (!est.customer_name || est.items.length === 0) {
@@ -1848,14 +1983,19 @@ export async function convertEstimateToInvoice(ownerId, estimateId) {
       }
     }
 
+    const invoiceAmount = requested === "deposit"
+      ? depositAmount
+      : requested === "balance"
+        ? est.total_cents - invoicedTotal
+        : est.total_cents;
     const shareToken = generateShareToken();
     const inserted = await tx.sql(
       `INSERT INTO invoices (
         owner_id, estimate_id, doc_number, share_token,
         customer_name, customer_contact, job_title, payment_instructions, payment_methods_json,
         status, subtotal_cents, tax_rate_bps, tax_cents, total_cents, deposit_cents,
-        job_site, customer_email, client_id, discount_cents, notes
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'unpaid',$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+        job_site, customer_email, client_id, discount_cents, notes, invoice_kind
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'unpaid',$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
       RETURNING id`,
       [
         ownerId,
@@ -1867,20 +2007,31 @@ export async function convertEstimateToInvoice(ownerId, estimateId) {
         est.job_title,
         est.payment_instructions || user.payment_instructions,
         JSON.stringify(paymentMethodsFromUser(user)),
-        est.subtotal_cents,
-        est.tax_rate_bps,
-        est.tax_cents,
-        est.total_cents,
-        est.deposit_cents,
+        requested === "full" ? est.subtotal_cents : invoiceAmount,
+        requested === "full" ? est.tax_rate_bps : 0,
+        requested === "full" ? est.tax_cents : 0,
+        requested === "full" ? est.total_cents : invoiceAmount,
+        requested === "full" ? est.deposit_cents : null,
         est.job_site || "",
         est.customer_email || "",
         est.client_id || null,
-        est.discount_cents || 0,
+        requested === "full" ? est.discount_cents || 0 : 0,
         est.notes || "",
+        requested,
       ],
     );
     const id = asInt(inserted[0].id);
-    for (const item of est.items) {
+    const invoiceItems = requested === "full"
+      ? est.items
+      : [{
+          sort_order: 0,
+          description: requested === "deposit" ? `Deposit for estimate #${est.doc_number}` : `Remaining balance for estimate #${est.doc_number}`,
+          qty_thousandths: 1000,
+          unit: "",
+          unit_price_cents: invoiceAmount,
+          line_total_cents: invoiceAmount,
+        }];
+    for (const item of invoiceItems) {
       await tx.sql(
         `INSERT INTO invoice_items (invoice_id, sort_order, description, qty_thousandths, unit, unit_price_cents, line_total_cents)
          VALUES ($1,$2,$3,$4,$5,$6,$7)`,
@@ -1888,7 +2039,7 @@ export async function convertEstimateToInvoice(ownerId, estimateId) {
       );
     }
     const marked = await tx.sql(
-      "UPDATE estimates SET status = 'invoiced', updated_at = NOW() WHERE id = $1 AND owner_id = $2 AND status = 'accepted' RETURNING id",
+      "UPDATE estimates SET status = 'invoiced', updated_at = NOW() WHERE id = $1 AND owner_id = $2 AND status IN ('accepted', 'invoiced') RETURNING id",
       [est.id, ownerId],
     );
     if (!marked[0]) throw new Error("Only an approved estimate can become an invoice.");
@@ -2126,10 +2277,16 @@ export async function deleteInvoice(ownerId, invoiceId) {
     const estimateId = rows[0].estimate_id == null ? null : asInt(rows[0].estimate_id);
     await tx.sql("DELETE FROM invoices WHERE id = $1 AND owner_id = $2", [invoiceId, ownerId]);
     if (estimateId) {
-      await tx.sql(
-        "UPDATE estimates SET status = 'accepted', updated_at = NOW() WHERE id = $1 AND owner_id = $2 AND status = 'invoiced'",
+      const remaining = await tx.sql(
+        "SELECT id FROM invoices WHERE estimate_id = $1 AND owner_id = $2 LIMIT 1",
         [estimateId, ownerId],
       );
+      if (!remaining[0]) {
+        await tx.sql(
+          "UPDATE estimates SET status = 'accepted', updated_at = NOW() WHERE id = $1 AND owner_id = $2 AND status = 'invoiced'",
+          [estimateId, ownerId],
+        );
+      }
     }
     return true;
   });
@@ -2170,7 +2327,7 @@ export async function getPublicInvoiceByToken(token) {
     `SELECT i.id, i.doc_number, i.share_token, i.customer_name, i.job_title, i.job_site,
             i.payment_instructions, i.payment_methods_json, i.due_label, i.notes, i.status,
             i.subtotal_cents, i.discount_cents, i.tax_rate_bps, i.tax_cents, i.total_cents, i.deposit_cents,
-            i.paid_at, i.created_at, u.business_name
+            i.paid_at, i.created_at, u.business_name, u.timezone, u.timezone_confirmed, u.logo_data_url
      FROM invoices i
      JOIN users u ON u.id = i.owner_id
      WHERE i.share_token = $1`,
@@ -2181,7 +2338,7 @@ export async function getPublicInvoiceByToken(token) {
   const items = await getInvoiceItems(row.id);
   const mapped = mapInvoice(row);
   const { id: _internalId, ...publicDoc } = mapped;
-  return { ...publicDoc, items, business_name: row.business_name };
+  return { ...publicDoc, items, business_name: row.business_name, logo_data_url: row.logo_data_url || "", timezone: row.timezone || "", timezone_confirmed: asBool(row.timezone_confirmed) };
 }
 
 export async function listWorkspaceRecords(ownerId) {
@@ -2192,7 +2349,13 @@ export async function listWorkspaceRecords(ownerId) {
               e.change_request_note, e.created_at, e.updated_at,
               i.id AS invoice_id, i.status AS invoice_status, i.paid_at AS invoice_paid_at
        FROM estimates e
-       LEFT JOIN invoices i ON i.estimate_id = e.id AND i.owner_id = e.owner_id
+       LEFT JOIN LATERAL (
+       SELECT id, status, paid_at
+       FROM invoices
+       WHERE estimate_id = e.id AND owner_id = e.owner_id
+       ORDER BY id ASC
+       LIMIT 1
+     ) i ON TRUE
        WHERE e.owner_id = $1
        ORDER BY e.updated_at DESC, e.id DESC`,
       [ownerId],
@@ -2360,4 +2523,14 @@ export async function setEstimateStatus(ownerId, estimateId, status) {
   if (outcome.missing) return null;
   if (outcome.error) throw badRequest(outcome.error);
   return getEstimateForOwner(ownerId, estimateId);
+}
+
+export async function saveUserLogo(userId, dataUrl) {
+  await sql("UPDATE users SET logo_data_url = $1 WHERE id = $2", [String(dataUrl || ""), userId]);
+  return getUserById(userId);
+}
+
+export async function clearUserLogo(userId) {
+  await sql("UPDATE users SET logo_data_url = '' WHERE id = $1", [userId]);
+  return getUserById(userId);
 }

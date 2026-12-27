@@ -1,10 +1,10 @@
 // Exact integer-cent money math. All totals are computed server-side.
 // Quantities are stored as integer thousandths (e.g. 1.5 -> 1500).
-// Tax rates are stored as integer basis points (e.g. 7.25% -> 725).
+// Tax rates are stored as integer thousandths of a percent (e.g. 8.875% -> 8875).
 
 export const MAX_CENTS = 100_000_000_00; // $100,000,000.00
 export const MAX_QTY_THOUSANDTHS = 100_000_000; // 100,000.000
-export const MAX_TAX_BPS = 5000; // 50.00%
+export const MAX_TAX_BPS = 50000; // 50.000%
 
 /**
  * Parse a dollar amount string or number into exact integer cents.
@@ -108,9 +108,10 @@ export function parseTaxPercentToBps(raw) {
     throw new Error("Tax rate must be a non-negative percentage (e.g. 7.25).");
   }
   const [wholePart, fracPart = ""] = str.split(".");
-  const padded = (fracPart + "000").slice(0, 3);
-  let bps = BigInt(wholePart) * 100n + BigInt(padded.slice(0, 2));
-  if (Number(padded[2]) >= 5) {
+  // Keep three decimal places (thousandths of a percent). A fourth digit rounds half up.
+  const padded = (fracPart + "0000").slice(0, 4);
+  let bps = BigInt(wholePart) * 1000n + BigInt(padded.slice(0, 3));
+  if (Number(padded[3]) >= 5) {
     bps += 1n;
   }
   if (bps < 0n || bps > BigInt(MAX_TAX_BPS)) {
@@ -154,7 +155,7 @@ export function computeDocumentTotals(items, taxRateBps = 0, discountCents = 0) 
   });
   const safeDiscount = Math.min(discountCents, Number(subtotalCents));
   const taxableCents = subtotalCents - BigInt(safeDiscount);
-  const taxCents = Number((taxableCents * BigInt(taxRateBps) + 5000n) / 10000n);
+  const taxCents = Number((taxableCents * BigInt(taxRateBps) + 50000n) / 100000n);
   const totalCents = Number(taxableCents) + taxCents;
   return {
     items: computedItems,
@@ -196,10 +197,10 @@ export function formatQty(thousandths) {
 
 export function formatTaxPercent(bps) {
   if (!bps) return "0";
-  const whole = Math.floor(bps / 100);
-  const frac = bps % 100;
+  const whole = Math.floor(bps / 1000);
+  const frac = bps % 1000;
   if (frac === 0) return String(whole);
-  return `${whole}.${String(frac).padStart(2, "0").replace(/0+$/, "")}`;
+  return `${whole}.${String(frac).padStart(3, "0").replace(/0+$/, "")}`;
 }
 
 /**

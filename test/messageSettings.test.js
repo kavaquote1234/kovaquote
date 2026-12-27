@@ -292,7 +292,8 @@ describe("Customer message customization & multi-channel send", () => {
         business_name: "Summit Roofing",
       },
     });
-    assert.equal(signup.status, 200);
+    assert.equal(signup.status, 303);
+    assert.equal(signup.headers.get("location"), "/setup?step=1");
     const login = await send("/login", {
       method: "POST",
       form: {

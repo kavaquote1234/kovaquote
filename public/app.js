@@ -135,7 +135,7 @@
       try {
         await navigator.clipboard.writeText(text);
         const old = btn.textContent;
-        btn.textContent = "Copied";
+        btn.textContent = "Copied!";
         setTimeout(() => {
           btn.textContent = old;
         }, 1200);
@@ -1379,3 +1379,65 @@
   }
 
 })();
+
+  const tzSelect = document.querySelector("[data-detect-timezone]");
+  if (tzSelect && !tzSelect.value) {
+    try {
+      const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (detected) {
+        let found = Array.from(tzSelect.options).some((opt) => opt.value === detected);
+        if (!found) {
+          const opt = document.createElement("option");
+          opt.value = detected;
+          opt.textContent = detected;
+          tzSelect.appendChild(opt);
+        }
+        tzSelect.value = detected;
+      }
+    } catch {
+      // Leave unset; the server falls back safely.
+    }
+  }
+
+  const addPm = document.querySelector("[data-wizard-add-pm]");
+  if (addPm) {
+    addPm.addEventListener("click", () => {
+      const list = document.querySelector("[data-wizard-pm-list]");
+      const countInput = document.querySelector("[data-wizard-pm-count]");
+      if (!list || !countInput) return;
+      const rows = list.querySelectorAll(".wizard-pm-row");
+      if (rows.length >= 12) return;
+      const idx = rows.length;
+      const clone = rows[rows.length - 1].cloneNode(true);
+      clone.querySelectorAll("input, select").forEach((el) => {
+        const name = el.getAttribute("name") || "";
+        el.setAttribute("name", name.replace(/_\d+$/, "_" + idx));
+        if (el.type === "checkbox") el.checked = false;
+        else if (el.tagName === "SELECT") el.selectedIndex = 0;
+        else if (name.startsWith("pm_id_")) el.value = "wiz_" + (idx + 1);
+        else el.value = "";
+      });
+      const head = clone.querySelector(".wizard-pm-row-head strong");
+      if (head) head.textContent = "Payment option " + (idx + 1);
+      list.insertBefore(clone, countInput);
+      countInput.value = String(idx + 1);
+    });
+  }
+
+  document.querySelectorAll("[data-logo-form]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      const fileInput = form.querySelector("[data-logo-file]");
+      const dataInput = form.querySelector("[data-logo-data]");
+      const file = fileInput && fileInput.files && fileInput.files[0];
+      if (!file || !dataInput) return;
+      event.preventDefault();
+      const reader = new FileReader();
+      reader.onload = () => {
+        dataInput.value = String(reader.result || "");
+        fileInput.disabled = true;
+        form.enctype = "application/x-www-form-urlencoded";
+        form.submit();
+      };
+      reader.readAsDataURL(file);
+    });
+  });

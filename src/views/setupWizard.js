@@ -3,13 +3,15 @@ import {
   PLAN_MONTHLY_PRICE,
   PLAN_YEARLY_PRICE,
 } from "../lib/config.js";
-import { formatCents } from "../lib/money.js";
+import { formatCents, formatTaxPercent } from "../lib/money.js";
 import {
   PAYMENT_METHOD_PRESETS,
   getEffectivePaymentItems,
   paymentMethodsFromUser,
 } from "../lib/payments.js";
+import { logoImg } from "../lib/logo.js";
 import { escapeHtml } from "../lib/security.js";
+import { BUSINESS_TIME_ZONES } from "../lib/dates.js";
 import { TRADE_STARTER_PRESETS } from "../lib/store.js";
 import { icon, layout } from "./html.js";
 
@@ -33,8 +35,24 @@ const TRADE_OPTIONS = [
   "Photography",
   "Tutoring",
   "Repair / Auto",
+  "Roofing",
+  "Auto Detailing",
+  "Junk Removal",
+  "General Contracting",
   "General Service",
 ];
+
+
+function timezoneOptionsHtml(user, submitted) {
+  const chosen = submitted?.timezone || (user?.timezone_confirmed ? user.timezone : "");
+  const zones = BUSINESS_TIME_ZONES.slice();
+  if (chosen && !zones.some(([id]) => id === chosen)) zones.unshift([chosen, chosen]);
+  const blank = '<option value=""' + (chosen ? "" : " selected") + '>Detect from this device</option>';
+  return blank + zones.map(([id, label]) => {
+    const sel = chosen === id ? " selected" : "";
+    return '<option value="' + escapeHtml(id) + '"' + sel + '>' + escapeHtml(label) + '</option>';
+  }).join("");
+}
 
 function renderStepNav(currentStep, maxStep) {
   const items = STEPS.map((s) => {
@@ -68,7 +86,7 @@ function renderStep1({ user, error = "", submitted = null }) {
   const taxPct = submitted?.default_tax_percent !== undefined
     ? submitted.default_tax_percent
     : user.default_tax_bps
-      ? String((user.default_tax_bps / 100).toFixed(2)).replace(/\.00$/, "")
+      ? formatTaxPercent(user.default_tax_bps)
       : "";
   const expiryDays = submitted?.default_expiry_days ?? String(user.default_expiry_days || 14);
   const terms = submitted?.default_terms ?? user.default_terms ?? "";
@@ -78,7 +96,16 @@ function renderStep1({ user, error = "", submitted = null }) {
   }).join("");
   const errHtml = error ? '<div class="alert alert-error" role="alert">' + escapeHtml(error) + '</div>' : "";
 
-  return '<form method="post" action="/setup/step/1" class="card form-stack wizard-card">' +
+  const logoBlock = '<div class="field"><span class="field-label">Business logo (optional)</span>' +
+    (user.logo_data_url ? logoImg(user.logo_data_url, user.business_name) : '') +
+    '<form method="post" action="/settings/logo" enctype="multipart/form-data" data-logo-form>' +
+    '<input type="hidden" name="next" value="setup">' +
+    '<input type="hidden" name="logo_data" value="" data-logo-data>' +
+    '<input type="file" name="logo" accept="image/png,image/jpeg,image/webp" data-logo-file>' +
+    '<button type="submit" class="btn btn-secondary btn-sm">Save logo</button></form>' +
+    (user.logo_data_url ? '<form method="post" action="/settings/logo"><input type="hidden" name="next" value="setup"><input type="hidden" name="remove" value="1"><button type="submit" class="btn btn-ghost btn-sm">Remove logo</button></form>' : '') +
+    '</div>';
+  return logoBlock + '<form method="post" action="/setup/step/1" class="card form-stack wizard-card">' +
     '<div class="wizard-card-head"><span class="wizard-kicker">Step 1 of 5</span>' +
     '<h2 class="section-heading">Business Profile &amp; Quote Defaults</h2>' +
     '<p class="page-lead">Your name, contact info, and defaults automatically appear on every new quote and invoice so you never type them twice.</p></div>' +
@@ -95,9 +122,12 @@ function renderStep1({ user, error = "", submitted = null }) {
     '<input type="email" name="business_email" maxlength="200" value="' + escapeHtml(bizEmail) + '" placeholder="quotes@yourbusiness.com"></label></div>' +
     '<div class="field-grid-2">' +
     '<label class="field"><span class="field-label">Default tax rate (%)</span>' +
-    '<input type="text" inputmode="decimal" name="default_tax_percent" maxlength="10" value="' + escapeHtml(taxPct) + '" placeholder="0 (leave blank for no tax)"></label>' +
+    '<input type="number" step="0.001" min="0" max="50" inputmode="decimal" name="default_tax_percent" maxlength="10" value="' + escapeHtml(taxPct) + '" placeholder="0 (leave blank for no tax)"></label>' +
     '<label class="field"><span class="field-label">Default quote expiry (days)</span>' +
     '<input type="number" name="default_expiry_days" min="1" max="365" value="' + escapeHtml(expiryDays) + '" placeholder="14"></label></div>' +
+    '<label class="field"><span class="field-label">Time zone</span>' +
+    '<select name="timezone" id="setup_timezone" data-detect-timezone>' + timezoneOptionsHtml(user, submitted) + '</select>' +
+    '<span class="page-lead">Detected from this device. You can change it here or later in Settings.</span></label>' +
     '<label class="field"><span class="field-label">Default terms or exclusions (optional)</span>' +
     '<textarea name="default_terms" rows="3" maxlength="600" placeholder="e.g. Materials included unless noted. Unforeseen hidden damage quoted separately before work begins.">' + escapeHtml(terms) + '</textarea></label>' +
     '<div class="wizard-actions"><a class="btn btn-ghost" href="/">Skip to dashboard</a>' +
@@ -145,7 +175,8 @@ function renderStep2({ user, error = "", submitted = null }) {
     '<h2 class="section-heading">Payment Options &amp; Links</h2>' +
     '<p class="page-lead"><strong>0% invoice cut.</strong> Customers pay you directly using any payment link or method you already use &mdash; Venmo, Zelle, Cash App, PayPal, Square, Stripe, QR code, custom URL, check, cash, or bank transfer.</p></div>' +
     errHtml +
-    '<div class="wizard-pm-list">' + rowsHtml + '<input type="hidden" name="pm_count" value="' + rows.length + '"></div>' +
+    '<div class="wizard-pm-list" data-wizard-pm-list>' + rowsHtml + '<input type="hidden" name="pm_count" value="' + rows.length + '" data-wizard-pm-count></div>' +
+    '<button type="button" class="btn btn-secondary" data-wizard-add-pm>+ Add another payment method</button>' +
     '<label class="field"><span class="field-label">General payment note shown on invoices</span>' +
     '<textarea name="payment_instructions" rows="2" maxlength="600" placeholder="e.g. Pay via any link above, or by check, cash, or Zelle (0% fee).">' + escapeHtml(instructions) + '</textarea></label>' +
     '<div class="wizard-actions"><a class="btn btn-secondary" href="/setup?step=1">' + icon("arrowLeft", "icon-sm") + ' Back</a>' +
@@ -229,7 +260,7 @@ function renderStep4() {
 
 function renderStep5({ user, savedItems = [] }) {
   const payItems = getEffectivePaymentItems(paymentMethodsFromUser(user));
-  const taxLabel = user.default_tax_bps ? (user.default_tax_bps / 100).toFixed(2).replace(/\.00$/, "") + "%" : "0% (none)";
+  const taxLabel = user.default_tax_bps ? formatTaxPercent(user.default_tax_bps) + "%" : "0% (none)";
   const paySummary = payItems.length > 0
     ? '<ul class="wizard-summary-ul">' + payItems.slice(0, 5).map((m) => {
         const linkNote = m.url ? ' <span class="muted">(link + QR ready)</span>' : "";

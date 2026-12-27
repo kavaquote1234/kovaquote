@@ -993,6 +993,9 @@ h2 { font-size: clamp(28px, 4vw, 42px); line-height: 1.05; }
 }
 .mobile-subnav a {
   flex: none;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
   padding: 6px 12px;
   border-radius: 999px;
   font-size: 13px;
@@ -1121,3 +1124,8 @@ h2 { font-size: clamp(28px, 4vw, 42px); line-height: 1.05; }
   .wizard-actions .btn, .wizard-actions .inline-form, .wizard-actions .inline-form .btn { width: 100%; justify-content: center; }
   .wizard-step-label { font-size: 11px; }
 }
+
+.business-logo { display: block; max-width: 180px; max-height: 72px; width: auto; height: auto; object-fit: contain; margin: 0 0 8px; }
+.search-bar { display: flex; gap: 8px; margin: 0 0 12px; }
+.search-bar input { flex: 1; min-width: 0; min-height: 44px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

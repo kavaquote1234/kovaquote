@@ -45,11 +45,13 @@ export function statusPill(status) {
   return `<span class="status-pill status-${escapeHtml(safe)}"><span class="status-dot" aria-hidden="true"></span>${escapeHtml(label)}</span>`;
 }
 
-export function formatShortDate(iso) {
+export function formatShortDate(iso, timeZone = "") {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso);
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const opts = { month: "short", day: "numeric", year: "numeric" };
+  if (timeZone) opts.timeZone = timeZone;
+  return d.toLocaleDateString("en-US", opts);
 }
 
 export function parseIsoDate(value) {
@@ -89,6 +91,36 @@ export function invoiceSentAgoLabel(invoice) {
   return sentAgoLabel(invoice.sent_at);
 }
 
+const SHORT_ZONE_LABELS = {
+  "America/New_York": "ET",
+  "America/Chicago": "CT",
+  "America/Denver": "MT",
+  "America/Phoenix": "MST",
+  "America/Los_Angeles": "PT",
+  "America/Anchorage": "AKT",
+  "Pacific/Honolulu": "HT",
+  "America/Puerto_Rico": "AST",
+  UTC: "UTC",
+};
+
+export function shortTimeZoneLabel(timeZone, at = new Date()) {
+  const zone = String(timeZone || "").trim() || "America/Los_Angeles";
+  if (SHORT_ZONE_LABELS[zone]) return SHORT_ZONE_LABELS[zone];
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short" }).formatToParts(at);
+    return parts.find((part) => part.type === "timeZoneName")?.value || zone;
+  } catch {
+    return zone;
+  }
+}
+
+export function businessDisplayTimeZone(source = {}) {
+  if (source?.timezone_confirmed && source.timezone) return source.timezone;
+  const saved = String(source?.timezone || "").trim();
+  if (saved && saved !== "America/New_York" && saved !== "UTC") return saved;
+  return "America/Los_Angeles";
+}
+
 export function formatApprovalStamp(iso, timeZone = "UTC") {
   if (!iso) return { date: "", time: "", zone: timeZone || "UTC" };
   const date = new Date(iso);
@@ -97,13 +129,14 @@ export function formatApprovalStamp(iso, timeZone = "UTC") {
   return {
     date: date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: zone }),
     time: date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: zone }),
-    zone,
+    zone: shortTimeZoneLabel(zone, date),
   };
 }
 
-export function approvalRecordLine(record) {
+export function approvalRecordLine(record, displayTimeZone = "") {
   if (!record) return "";
-  const stamp = formatApprovalStamp(record.approved_at, record.timezone || "UTC");
+  const zone = displayTimeZone || record.display_timezone || (record.timezone && record.timezone !== "UTC" ? record.timezone : "America/Los_Angeles");
+  const stamp = formatApprovalStamp(record.approved_at, zone);
   return `Approved by ${record.approver_name || "Customer"} on ${stamp.date} at ${stamp.time} ${stamp.zone}`;
 }
 

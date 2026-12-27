@@ -207,7 +207,9 @@ export function renderClientPicker(clients, selectedClientId) {
   </div>`;
 }
 
-export function renderClientsPage({ user, clients, notice = "", error = "", submitted = null }) {
+export function renderClientsPage({ user, clients, notice = "", error = "", submitted = null, query = "" }) {
+  const q = String(query || "").trim().toLowerCase();
+  if (q) clients = clients.filter((c) => [c.name, c.phone, c.email, c.address, c.notes].join(" ").toLowerCase().includes(q));
   const src = submitted || {};
   const listHtml =
     clients.length === 0
@@ -242,6 +244,11 @@ export function renderClientsPage({ user, clients, notice = "", error = "", subm
           .join("")}</div>`;
 
   const body = `
+    <form method="GET" action="/clients" class="search-bar" role="search">
+      <label class="sr-only" for="client_q">Search clients</label>
+      <input id="client_q" type="search" name="q" value="${escapeHtml(query || "")}" placeholder="Search clients">
+      <button class="btn btn-secondary" type="submit">Search</button>
+    </form>
     <div class="workspace-head">
       <div>
         <h1>Clients</h1>
@@ -391,15 +398,25 @@ function invoiceLineEditor(items) {
 }
 
 export function renderInvoiceBuilderPage({ user, invoice, savedItems = [], clients = [], error = "", submitted = null, prefillClient = null }) {
-  const src = submitted || invoice || (prefillClient
+  const invoiceDefaults = !submitted && !invoice
     ? {
-        client_id: prefillClient.id,
-        customer_name: prefillClient.name,
-        customer_contact: prefillClient.phone,
-        customer_email: prefillClient.email,
-        job_site: prefillClient.address,
+        tax_percent: user?.default_tax_bps ? formatTaxPercent(user.default_tax_bps) : "",
+        notes: user?.default_terms || "",
+        payment_instructions: user?.payment_instructions || "",
       }
-    : {});
+    : {};
+  const src = submitted || invoice || {
+    ...invoiceDefaults,
+    ...(prefillClient
+      ? {
+          client_id: prefillClient.id,
+          customer_name: prefillClient.name,
+          customer_contact: prefillClient.phone,
+          customer_email: prefillClient.email,
+          job_site: prefillClient.address,
+        }
+      : {}),
+  };
   const items = submitted?.items || invoice?.items || [];
   const isEdit = Boolean(invoice);
   const customLinkItem = Array.isArray(invoice?.payment_methods?.items)
@@ -460,7 +477,7 @@ export function renderInvoiceBuilderPage({ user, invoice, savedItems = [], clien
         <h2 class="card-title">Totals, due date &amp; notes</h2>
         <div class="field-grid-2">
           <div class="field"><label for="inv_discount">Discount ($)</label><input id="inv_discount" name="discount" inputmode="decimal" value="${escapeHtml(discountVal)}" placeholder="0.00"></div>
-          <div class="field"><label for="inv_tax_percent">Tax %</label><input id="inv_tax_percent" name="tax_percent" inputmode="decimal" value="${escapeHtml(taxVal)}" placeholder="0"></div>
+          <div class="field"><label for="inv_tax_percent">Tax %</label><input id="inv_tax_percent" name="tax_percent" type="number" step="0.001" min="0" max="50" inputmode="decimal" value="${escapeHtml(taxVal)}" placeholder="0"></div>
         </div>
         <div class="field-grid-2">
           <div class="field"><label for="inv_deposit">Deposit already paid ($)</label><input id="inv_deposit" name="deposit" inputmode="decimal" value="${escapeHtml(depositVal)}" placeholder="0.00"></div>

@@ -17,6 +17,7 @@ import { formatCentsPlain } from "./money.js";
 import { getEffectivePaymentItems, paymentMethodsFromUser } from "./payments.js";
 import { csvCell, safeEqualStrings } from "./security.js";
 import { checkRateLimit } from "./ratelimit.js";
+import { validateLogoBytes, decodeLogoDataUrl, extractMultipartFile } from "./logo.js";
 import { ingestBeacon, trackServerEvent } from "./analytics.js";
 import {
   checkOwnerLoginLock,
@@ -62,6 +63,9 @@ import {
   createPasswordReset,
   createSavedItem,
   createSession,
+  consumeRecoveryFlash,
+  saveUserLogo,
+  clearUserLogo,
   createStandaloneInvoice,
   createDemoRequest,
   createUser,
@@ -552,8 +556,10 @@ async function dispatchRequest(request) {
     // First-party analytics beacon (public, non-blocking, bot-filtered)
     if (pathname === "/api/t" && rawMethod === "POST") {
       const ip = clientIp(request) || "anon";
-      const rl = checkRateLimit(`telemetry:${ip}`, { max: 120, windowMs: 60_000 });
-      if (!rl.allowed) return applyHeaders(json({ ok: false }, 429), request);
+      const rl = checkRateLimit(`telemetry:${ip}`, { max: 300, windowMs: 60_000 });
+      if (!rl.allowed) {
+        return applyHeaders(new Response(null, { status: 204, headers: { "cache-control": "no-store" } }), request);
+      }
       try {
         const raw = (await readRawBody(request)).toString("utf8");
         const payload = raw ? JSON.parse(raw) : null;
@@ -903,22 +909,9 @@ async function dispatchRequest(request) {
           const notice = "If this email can be used, the account is ready. Log in to continue.";
           if (created.created && created.user?.id) {
             if (sessionToken) await deleteSession(sessionToken);
-            const sess = await createSession(created.user.id);
+            const sess = await createSession(created.user.id, { recoveryFlash: created.recoveryCode || "" });
             const authHeaders = { "set-cookie": sessionCookie(sess.token, request) };
-            if (wantsJson(request)) return applyHeaders(json({ ok: true, notice, setupUrl: "/setup?step=1" }, 200, authHeaders), request);
-            return applyHeaders(
-              html(
-                renderSetupWizardPage({
-                  user: created.user,
-                  step: 1,
-                  savedItems: [],
-                  recoveryCode: created.recoveryCode || "",
-                }),
-                200,
-                authHeaders,
-              ),
-              request,
-            );
+            return applyHeaders(redirect("/setup?step=1", authHeaders), request);
           }
           if (wantsJson(request)) return applyHeaders(json({ ok: true, notice }), request);
           return applyHeaders(redirect("/login?notice=signup"), request);
@@ -1149,7 +1142,8 @@ async function dispatchRequest(request) {
         removed: "Service removed.",
       };
       const notice = noticeMap[url.searchParams.get("notice")] || "";
-      return applyHeaders(html(renderSetupWizardPage({ user, step, savedItems, notice })), request);
+      const recoveryCode = step === 1 && sessionToken ? await consumeRecoveryFlash(sessionToken) : "";
+      return applyHeaders(html(renderSetupWizardPage({ user, step, savedItems, notice, recoveryCode })), request);
     }
 
     if (pathname === "/setup/step/1" && method === "POST") {
@@ -1262,7 +1256,7 @@ async function dispatchRequest(request) {
           ? "Invoice deleted."
           : workspaceNotice(url);
       return applyHeaders(
-        html(renderHomePage({ user, records, filter, usage, sort, notice, basePath: "/", onboarding })),
+        html(renderHomePage({ user, records, filter, usage, sort, notice, basePath: "/", onboarding, query: url.searchParams.get("q") || "" })),
         request,
       );
     }
@@ -1277,7 +1271,7 @@ async function dispatchRequest(request) {
       ]);
       const sort = normalizeWorkspaceSort(url.searchParams.get("sort"));
       return applyHeaders(
-        html(renderHomePage({ user, records, filter, usage, sort, notice: workspaceNotice(url), basePath: "/estimates", onboarding })),
+        html(renderHomePage({ user, records, filter, usage, sort, notice: workspaceNotice(url), basePath: "/estimates", onboarding, query: url.searchParams.get("q") || "" })),
         request,
       );
     }
@@ -1288,7 +1282,7 @@ async function dispatchRequest(request) {
         const clients = await listClients(user.id);
         const noticeMap = { created: "Client saved.", updated: "Client updated.", deleted: "Client deleted." };
         const notice = noticeMap[url.searchParams.get("notice")] || "";
-        return applyHeaders(html(renderClientsPage({ user, clients, notice })), request);
+        return applyHeaders(html(renderClientsPage({ user, clients, notice, query: url.searchParams.get("q") || "" })), request);
       }
       if (method === "POST") {
         const body = await readBody(request);
@@ -1456,7 +1450,8 @@ async function dispatchRequest(request) {
       }
       if (sub === "convert" && method === "POST") {
         try {
-          const inv = await convertEstimateToInvoice(user.id, estId);
+          const convertBody = await readBody(request).catch(() => ({}));
+          const inv = await convertEstimateToInvoice(user.id, estId, convertBody.kind || "full");
           if (!inv) return applyHeaders(json({ error: "Not found." }, 404), request);
           trackServerEvent(request, { userId: user.id, eventName: "invoice_created", path: pathname, label: `#${inv.doc_number}`, metadata: { invoiceId: inv.id, totalCents: inv.total_cents } });
           return applyHeaders(json({ invoice: inv }, 201), request);
@@ -1647,7 +1642,8 @@ async function dispatchRequest(request) {
       }
       if (sub === "convert" && method === "POST") {
         try {
-          const inv = await convertEstimateToInvoice(user.id, estId);
+          const convertBody = await readBody(request).catch(() => ({}));
+          const inv = await convertEstimateToInvoice(user.id, estId, convertBody.kind || "full");
           if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
           trackServerEvent(request, { userId: user.id, eventName: "invoice_created", path: pathname, label: `#${inv.doc_number}`, metadata: { invoiceId: inv.id, totalCents: inv.total_cents } });
           return applyHeaders(redirect(`/invoices/${inv.id}`), request);
@@ -1808,6 +1804,31 @@ async function dispatchRequest(request) {
       return undefined;
     }
 
+    if (pathname === "/settings/logo" && method === "POST") {
+      try {
+        const contentType = request.headers.get("content-type") || "";
+        const raw = await readRawBody(request, 900 * 1024);
+        let checked;
+        if (contentType.toLowerCase().includes("multipart/form-data")) {
+          checked = validateLogoBytes(extractMultipartFile(raw, contentType));
+        } else {
+          const params = new URLSearchParams(raw.toString("utf8"));
+          if (params.get("remove") === "1") {
+            await clearUserLogo(user.id);
+            return applyHeaders(redirect("/settings#logo"), request);
+          }
+          checked = decodeLogoDataUrl(params.get("logo_data") || "");
+        }
+        await saveUserLogo(user.id, checked.dataUrl);
+        const next = new URLSearchParams(raw.toString("utf8")).get("next") === "setup" ? "/setup?step=1" : "/settings#logo";
+        return applyHeaders(redirect(next), request);
+      } catch (err) {
+        const status = err.statusCode || 400;
+        const savedItems = await listSavedItems(user.id);
+        return applyHeaders(html(renderSettingsPage({ user, savedItems, billingReady, error: err.message || "Logo upload failed." }), status === 413 ? 400 : status), request);
+      }
+    }
+
     if (pathname === "/settings") {
       if (method === "GET") {
         const savedItems = await listSavedItems(user.id);
@@ -1819,7 +1840,7 @@ async function dispatchRequest(request) {
         try {
           const payKeys = ["pay_venmo", "pay_cashapp", "pay_paypal", "pay_zelle", "pay_links"];
           const customMethods = extractPaymentMethodsFromBody(body);
-          const updated = await updateUserSettings(user.id, {
+          let updated = await updateUserSettings(user.id, {
             businessName: body.business_name,
             businessPhone: body.business_phone,
             paymentInstructions: body.payment_instructions,
@@ -1837,6 +1858,24 @@ async function dispatchRequest(request) {
                   }
                 : undefined,
           });
+          if (
+            Object.prototype.hasOwnProperty.call(body, "default_tax_percent") ||
+            Object.prototype.hasOwnProperty.call(body, "default_expiry_days") ||
+            Object.prototype.hasOwnProperty.call(body, "default_terms") ||
+            Object.prototype.hasOwnProperty.call(body, "service_trade") ||
+            Object.prototype.hasOwnProperty.call(body, "business_email")
+          ) {
+            updated = await updateSetupProfile(user.id, {
+              businessName: body.business_name,
+              businessPhone: body.business_phone,
+              businessEmail: body.business_email,
+              serviceTrade: body.service_trade,
+              defaultTaxPercent: body.default_tax_percent,
+              defaultExpiryDays: body.default_expiry_days,
+              defaultTerms: body.default_terms,
+              timezone: body.timezone,
+            });
+          }
           const savedItems = await listSavedItems(user.id);
           return applyHeaders(html(renderSettingsPage({ user: updated, savedItems, billingReady, message: "Settings saved." })), request);
         } catch (err) {

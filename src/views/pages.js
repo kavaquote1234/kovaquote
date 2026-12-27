@@ -1,3 +1,4 @@
+import { logoImg } from "../lib/logo.js";
 import {
   renderClientPicker,
   renderInvoiceStageBar,
@@ -39,12 +40,14 @@ import {
 import { escapeHtml } from "../lib/security.js";
 import {
   approvalRecordLine,
+  businessDisplayTimeZone,
   brandLockup,
   buildMailtoHref,
   buildSmsHref,
   estimateSendMessage,
   followUpSmsBody,
   formatShortDate,
+  formatApprovalStamp,
   formatValidUntil,
   icon,
   invoiceReminderSmsBody,
@@ -392,7 +395,7 @@ function workspaceHref(basePath, filter, sort) {
   return basePath + (q ? "?" + q : "");
 }
 
-export function renderHomePage({ user, records, filter = "all", usage, sort = "newest", notice = "", basePath = "/", onboarding = null }) {
+export function renderHomePage({ user, records, filter = "all", usage, sort = "newest", notice = "", basePath = "/", onboarding = null, query = "" }) {
   sort = normalizeWorkspaceSort(sort);
   const invoicedEstimateIds = new Set(records.invoices.map((inv) => inv.estimate_id).filter((id) => id != null));
   const activeEstimates = records.estimates.filter((e) => !e.invoice_id && !invoicedEstimateIds.has(e.id));
@@ -496,6 +499,21 @@ export function renderHomePage({ user, records, filter = "all", usage, sort = "n
     return `<a href="/invoices/${row.id}" class="copper-action">View receipt</a>`;
   }
 
+  const q = String(query || "").trim().toLowerCase();
+  if (q) {
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i];
+      const hay = [row.customer_name, row.job_title, row.doc_number, row.status, row.kind].join(" ").toLowerCase();
+      if (!hay.includes(q)) rows.splice(i, 1);
+    }
+  }
+  const searchForm = `<form method="GET" action="${escapeHtml(basePath)}" class="search-bar" role="search">
+    ${filter && filter !== "all" ? `<input type="hidden" name="filter" value="${escapeHtml(filter)}">` : ""}
+    <label class="sr-only" for="workspace_q">Search</label>
+    <input id="workspace_q" type="search" name="q" value="${escapeHtml(query || "")}" placeholder="Search client, job, number, or status" data-list-search>
+    <button class="btn btn-secondary" type="submit">Search</button>
+  </form>`;
+
   const emptyTitle =
     filter === "invoices"
       ? "No invoices yet"
@@ -539,6 +557,7 @@ export function renderHomePage({ user, records, filter = "all", usage, sort = "n
           .join("")}</div>`;
 
   const body = `
+    ${searchForm}
     <div class="workspace-head">
       <div>
         <h1>Estimates & invoices</h1>
@@ -618,11 +637,12 @@ function sendChoicePills(selected, { name = "send_via", attr = "" } = {}) {
 
 export function renderEstimateBuilderPage({ user, estimate, savedItems, clients = [], prefillClient = null, error, submitted, usage }) {
   const wizardDefaults =
-    !submitted && !estimate && (user?.onboarding_step >= 2 || user?.onboarding_completed_at)
+    !submitted && !estimate
       ? {
-          tax_percent: user.default_tax_bps ? formatTaxPercent(user.default_tax_bps) : "",
-          not_included: user.default_terms || "",
-          valid_until: user.default_expiry_days
+          tax_percent: user?.default_tax_bps ? formatTaxPercent(user.default_tax_bps) : "",
+          not_included: user?.default_terms || "",
+          payment_instructions: user?.payment_instructions || "",
+          valid_until: user?.default_expiry_days
             ? new Date(Date.now() + user.default_expiry_days * 86400000).toISOString().slice(0, 10)
             : "",
         }
@@ -681,7 +701,7 @@ export function renderEstimateBuilderPage({ user, estimate, savedItems, clients 
         <div class="field"><label for="valid_until">Valid until</label>${validUntilField(src.valid_until || "")}</div>
         <div class="field-grid-2">
           <div class="field"><label for="discount">Discount ($)</label><input id="discount" name="discount" inputmode="decimal" placeholder="0.00" value="${escapeHtml(src.discount != null && src.discount !== "" ? src.discount : estimate?.discount_cents ? formatCentsPlain(estimate.discount_cents) : "")}"></div>
-          <div class="field"><label for="tax_percent">Tax %</label><input id="tax_percent" name="tax_percent" inputmode="decimal" value="${escapeHtml(src.tax_percent != null ? src.tax_percent : estimate ? formatTaxPercent(estimate.tax_rate_bps) : "")}"></div>
+          <div class="field"><label for="tax_percent">Tax %</label><input id="tax_percent" name="tax_percent" type="number" step="0.001" min="0" max="50" inputmode="decimal" value="${escapeHtml(src.tax_percent != null ? src.tax_percent : estimate ? formatTaxPercent(estimate.tax_rate_bps) : "")}"></div>
         </div>
         <div class="field"><label for="deposit">Deposit</label><input id="deposit" name="deposit" inputmode="decimal" value="${escapeHtml(depositFieldValue(src, estimate))}"><p class="page-lead">Check your state's rules on deposits.</p></div>
         <div class="field"><label for="payment_instructions">Payment instructions override (optional)</label><textarea id="payment_instructions" name="payment_instructions" maxlength="500" placeholder="Leave blank to use your default payment options from Settings">${escapeHtml(src.payment_instructions || "")}</textarea></div>
@@ -772,14 +792,14 @@ function depositLines(doc, { invoice = false } = {}) {
 function approvalBlock(doc, { acceptedHref, historyHrefBase }) {
   const latest = doc.approval_records?.[0];
   const line = latest
-    ? approvalRecordLine(latest)
+    ? approvalRecordLine(latest, businessDisplayTimeZone(doc))
     : doc.approved_at && doc.approved_by_name
-      ? approvalRecordLine({ approver_name: doc.approved_by_name, approved_at: doc.approved_at, timezone: "UTC" })
+      ? approvalRecordLine({ approver_name: doc.approved_by_name, approved_at: doc.approved_at, timezone: "UTC" }, businessDisplayTimeZone(doc))
       : "";
   const history = (doc.approval_records || [])
     .map((record, idx) => {
       const href = `${historyHrefBase}/${record.id}`;
-      return `<li><a href="${escapeHtml(href)}">${escapeHtml(approvalRecordLine(record))}</a>${idx === 0 ? " · latest" : ""}</li>`;
+      return `<li><a href="${escapeHtml(href)}">${escapeHtml(approvalRecordLine(record, businessDisplayTimeZone(doc)))}</a>${idx === 0 ? " · latest" : ""}</li>`;
     })
     .join("");
   return `${doc.changed_after_approval ? `<div class="banner banner-amber">Changed after approval</div>` : ""}
@@ -838,7 +858,7 @@ function approvalCopiesSection(estimate) {
             ${idx === 0 ? `<span class="approval-chip approval-chip-latest">Latest</span>` : ""}
             ${record.esignature_used ? `<span class="approval-chip approval-chip-signed">E-signed</span>` : ""}
           </div>
-          <div class="approval-copy-meta">${escapeHtml(approvalRecordLine(record))}${totalCents != null ? ` · <span class="num">${formatCents(totalCents)}</span>` : ""}</div>
+          <div class="approval-copy-meta">${escapeHtml(approvalRecordLine(record, businessDisplayTimeZone(estimate)))}${totalCents != null ? ` · <span class="num">${formatCents(totalCents)}</span>` : ""}</div>
         </div>
         <a href="/estimates/${estimate.id}/approvals/${record.id}" class="btn btn-secondary">View / Print proof copy</a>
       </div>`;
@@ -918,7 +938,7 @@ function paymentMethodsBlock(methods) {
         ${note ? `<div class="pay-method-note-row"><span class="pay-method-note">${escapeHtml(note)}</span><button type="button" class="btn btn-secondary btn-sm" data-copy-text="${escapeHtml(copyValue)}">Copy</button></div>` : ""}
         ${href && !note ? `<div class="pay-method-url-row"><a class="pay-method-url" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(href)}</a></div>` : ""}
       </div>
-      ${qrSvg ? `<div class="pay-qr-wrap">${qrSvg}<span class="pay-qr-caption">Scan to pay</span></div>` : ""}
+      ${qrSvg ? `<div class="pay-qr-wrap">${qrSvg}<span class="pay-qr-caption">Scan to pay with ${escapeHtml(item.label || "this method")}</span></div>` : ""}
     </div>`);
   }
   if (!cards.length) return "";
@@ -1036,9 +1056,10 @@ function sendEstimateCard({ user, estimate, shareUrl, channel, canSend }) {
       <p class="send-error" data-send-error role="alert" hidden></p>
       ${
         canSend
-          ? `<div class="btn-stack">
-        <a class="btn btn-primary btn-full" id="send-action-btn" data-send-action href="${escapeHtml(primaryHref)}">${sendChannelLabel(channel)}</a>
-        <button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}" data-send-copy>Copy Link</button>
+          ? `<div class="btn-stack share-actions">
+        <button type="button" class="btn btn-primary btn-full" data-copy-text="${escapeHtml(shareUrl)}" data-send-copy data-copy-quote>Copy Quote Link</button>
+        <a class="btn btn-secondary btn-full" data-send-launch="sms" href="${escapeHtml(smsHref)}">Text (SMS)</a>
+        <a class="btn btn-secondary btn-full" data-send-launch="email" href="${escapeHtml(mailHref)}">Email</a>
       </div>
       <div class="send-steps" data-send-steps hidden>
         <p class="send-steps-title">Both: send the text, then the email.</p>
@@ -1093,6 +1114,26 @@ function savedSendBanner({ user, estimate, shareUrl, channel, canSend }) {
     </section>`;
 }
 
+
+function invoiceActions(estimate) {
+  const linked = estimate.linked_invoices || [];
+  const deposit = Number(estimate.deposit_cents) || 0;
+  const hasDeposit = linked.some((inv) => inv.invoice_kind === "deposit");
+  const hasBalance = linked.some((inv) => inv.invoice_kind === "balance" || inv.invoice_kind === "full");
+  const links = linked.map((inv) => `<a class="btn btn-secondary btn-full" href="/invoices/${inv.id}">View ${inv.invoice_kind === "deposit" ? "deposit invoice" : inv.invoice_kind === "balance" ? "balance invoice" : "invoice"}</a>`).join("");
+  if (estimate.status === "accepted" && linked.length === 0) {
+    if (deposit > 0 && deposit < estimate.total_cents) {
+      return `<form method="POST" action="/estimates/${estimate.id}/convert"><input type="hidden" name="kind" value="deposit"><button class="btn btn-primary btn-full" type="submit">Create Deposit Invoice</button></form>
+        <form method="POST" action="/estimates/${estimate.id}/convert"><input type="hidden" name="kind" value="full"><button class="btn btn-secondary btn-full" type="submit">Create Full Invoice</button></form>`;
+    }
+    return `<form method="POST" action="/estimates/${estimate.id}/convert"><button class="btn btn-primary btn-full" type="submit">Turn into invoice</button></form>`;
+  }
+  if (hasDeposit && !hasBalance && (estimate.status === "invoiced" || estimate.status === "accepted")) {
+    return `${links}<form method="POST" action="/estimates/${estimate.id}/convert"><input type="hidden" name="kind" value="balance"><button class="btn btn-primary btn-full" type="submit">Create Remaining Balance Invoice</button></form>`;
+  }
+  return links;
+}
+
 export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, sendChannel = "", notice = "" }) {
   const stageLocked = estimate.status === "invoiced" && Boolean(estimate.invoice_id);
   const stageChoices = ESTIMATE_STATUSES.filter((st) => st !== "invoiced" || estimate.invoice_id);
@@ -1137,7 +1178,7 @@ export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, send
         : ""
     }
     <article class="doc-card">
-      <div class="doc-kicker">${escapeHtml(user.business_name)}</div>
+      ${logoImg(user.logo_data_url, user.business_name)}<div class="doc-kicker">${escapeHtml(user.business_name)}</div>
       <h2>${escapeHtml(estimate.job_title || "Estimate")}</h2>
       <p>Prepared for ${escapeHtml(estimate.customer_name || "Customer")}</p>
       ${customerDetailsBlock(estimate)}
@@ -1179,11 +1220,11 @@ export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, send
       }
       ${
         canShare
-          ? `<button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}">Copy share link</button>`
+          ? `<button type="button" class="btn btn-secondary btn-full" data-copy-text="${escapeHtml(shareUrl)}" data-copy-quote>Copy Quote Link</button>`
           : ""
       }
       ${estimate.status !== "draft" ? `<p class="share-url">${escapeHtml(shareUrl)}</p>` : `<p class="page-lead">The customer link stays closed until you mark this estimate as sent.</p>`}
-      ${estimate.status === "accepted" ? `<form method="POST" action="/estimates/${estimate.id}/convert"><button class="btn btn-primary btn-full" type="submit">Turn into invoice</button></form>` : ""}
+      ${invoiceActions(estimate)}
       <form method="POST" action="/estimates/${estimate.id}/duplicate"><button type="submit" class="btn btn-secondary btn-full">${icon("copy")}<span>Duplicate quote</span></button></form>
       <button type="button" class="btn btn-secondary btn-full" data-print>${icon("printer")}<span>Print or save PDF</span></button>
     </div>
@@ -1254,11 +1295,11 @@ export function renderInvoicePage({ user, invoice, baseUrl, notice = "" }) {
       <p class="page-lead">${escapeHtml(invoiceSentAgoLabel(invoice))}</p>
     </div>
     ${notice ? `<div class="banner banner-green no-print" role="status">${escapeHtml(notice)}</div>` : ""}
-    ${paid ? `<div class="banner banner-green no-print">Paid on ${escapeHtml(formatShortDate(invoice.paid_at))}.</div>` : invoiceDueBanner(invoice, { owner: true })}
+    ${paid ? `<div class="banner banner-green no-print">Paid on ${escapeHtml(formatShortDate(invoice.paid_at, businessDisplayTimeZone(user)))}.</div>` : invoiceDueBanner(invoice, { owner: true })}
     ${renderInvoiceStageBar(invoice)}
     ${sendInvoiceCard({ user, invoice, shareUrl })}
     <article class="doc-card printable-ledger">
-      <div class="doc-kicker">${escapeHtml(user.business_name)} · Invoice #${invoice.doc_number}</div>
+      ${logoImg(user.logo_data_url, user.business_name)}<div class="doc-kicker">${escapeHtml(user.business_name)} · Invoice #${invoice.doc_number}</div>
       <h2>${escapeHtml(invoice.job_title || "Invoice")}</h2>
       <p>Bill to <strong>${escapeHtml(invoice.customer_name)}</strong></p>
       ${invoice.due_label ? `<p class="muted">Terms: ${escapeHtml(invoice.due_label)}</p>` : ""}
@@ -1301,7 +1342,7 @@ export function renderPublicEstimatePage({ doc, message, error }) {
   const canRespond = estimateApprovalOpen(doc, new Date(), expiryTimeZone(doc));
   const body = `
     <article class="doc-card public-doc">
-      <div class="doc-kicker">${escapeHtml(doc.business_name)}</div>
+      ${logoImg(doc.logo_data_url, doc.business_name)}<div class="doc-kicker">${escapeHtml(doc.business_name)}</div>
       <div class="doc-meta">Estimate #${doc.doc_number}${doc.revision > 1 ? ` · Rev ${escapeHtml(String(doc.revision))}` : ""} · ${escapeHtml(STATUS_LABELS[doc.status] || doc.status)}</div>
       <h1>${escapeHtml(doc.job_title || "Estimate")}</h1>
       <p>Prepared for ${escapeHtml(doc.customer_name || "Customer")}</p>
@@ -1382,12 +1423,12 @@ export function renderPublicInvoicePage({ doc }) {
   const paid = doc.status === "paid" && doc.paid_at;
   const body = `
     <article class="doc-card public-doc">
-      <div class="doc-kicker">${escapeHtml(doc.business_name)}</div>
+      ${logoImg(doc.logo_data_url, doc.business_name)}<div class="doc-kicker">${escapeHtml(doc.business_name)}</div>
       <div class="doc-meta">Invoice #${doc.doc_number}</div>
       <h1>${escapeHtml(doc.job_title || "Invoice")}</h1>
       <p>Bill to ${escapeHtml(doc.customer_name)}</p>
       ${customerDetailsBlock(doc, { phone: false })}
-      ${paid ? `<div class="banner banner-green">Paid on ${escapeHtml(formatShortDate(doc.paid_at))}. Thank you!</div>` : invoiceDueBanner(doc)}
+      ${paid ? `<div class="banner banner-green">Paid on ${escapeHtml(formatShortDate(doc.paid_at, businessDisplayTimeZone(doc)))}. Thank you!</div>` : invoiceDueBanner(doc)}
       ${renderDocumentLines(doc.items)}
       ${totalsBlock(doc, paid ? "Total paid" : "Amount due", { invoice: true })}
       ${paymentInstructionsLine(doc.payment_instructions)}
@@ -1599,6 +1640,11 @@ export function renderSettingsPage({ user, savedItems, message, error, recoveryC
       <form method="POST" action="/settings">
         <div class="field"><label for="business_name">Business name</label><input id="business_name" name="business_name" maxlength="120" value="${escapeHtml(user.business_name)}"></div>
         <div class="field"><label for="business_phone">Business phone (optional)</label><input id="business_phone" name="business_phone" type="tel" maxlength="40" value="${escapeHtml(user.business_phone || "")}" placeholder="(555) 234-5678"></div>
+        <div class="field"><label for="business_email">Business email (shown on quotes)</label><input id="business_email" name="business_email" type="email" maxlength="200" value="${escapeHtml(user.business_email || "")}"></div>
+        <div class="field"><label for="service_trade">Trade / service type</label><input id="service_trade" name="service_trade" maxlength="60" value="${escapeHtml(user.service_trade || "")}" placeholder="Cleaning, Roofing, Handyman"></div>
+        <div class="field"><label for="default_tax_percent">Default tax rate (%)</label><input id="default_tax_percent" name="default_tax_percent" type="number" step="0.001" min="0" max="50" inputmode="decimal" value="${escapeHtml(user.default_tax_bps ? formatTaxPercent(user.default_tax_bps) : "")}"></div>
+        <div class="field"><label for="default_expiry_days">Default quote expiry (days)</label><input id="default_expiry_days" name="default_expiry_days" type="number" min="1" max="365" value="${escapeHtml(String(user.default_expiry_days || 14))}"></div>
+        <div class="field"><label for="default_terms">Default terms or exclusions</label><textarea id="default_terms" name="default_terms" rows="3" maxlength="600">${escapeHtml(user.default_terms || "")}</textarea></div>
         ${user.pay_venmo ? `<input type="hidden" name="pay_venmo" value="${escapeHtml(user.pay_venmo)}">` : ""}
         ${user.pay_cashapp ? `<input type="hidden" name="pay_cashapp" value="${escapeHtml(user.pay_cashapp)}">` : ""}
         ${user.pay_paypal ? `<input type="hidden" name="pay_paypal" value="${escapeHtml(user.pay_paypal)}">` : ""}
@@ -1618,6 +1664,17 @@ export function renderSettingsPage({ user, savedItems, message, error, recoveryC
     </section>
     ${renderPaymentSettingsCard(user)}
     ${renderMessageSettingsCard(user)}
+    <section class="card" id="logo">
+      <h2 class="card-title">Business logo</h2>
+      <p class="page-lead">PNG, JPEG, or WebP only. Maximum 500 KB. Shown on customer quotes, invoices, and print copies.</p>
+      ${user.logo_data_url ? logoImg(user.logo_data_url, user.business_name) : ""}
+      <form method="POST" action="/settings/logo" enctype="multipart/form-data" data-logo-form>
+        <input type="hidden" name="logo_data" value="" data-logo-data>
+        <div class="field"><label for="logo_file">Upload logo</label><input id="logo_file" name="logo" type="file" accept="image/png,image/jpeg,image/webp" data-logo-file></div>
+        <button class="btn btn-primary" type="submit">Save logo</button>
+      </form>
+      ${user.logo_data_url ? `<form method="POST" action="/settings/logo"><input type="hidden" name="remove" value="1"><button class="btn btn-secondary" type="submit">Remove logo</button></form>` : ""}
+    </section>
     <section class="card">
       <h2 class="card-title">Saved prices</h2>
       ${items || `<p class="page-lead">Save the prices you reuse so a new estimate is faster.</p>`}
@@ -1692,7 +1749,7 @@ export function renderUnpaidInvoicesPage({ user, invoices, baseUrl }) {
         </div>
         <div class="record-job">Invoice #${escapeHtml(String(inv.doc_number))} · ${escapeHtml(sentLabel)}</div>
         ${depositNote}
-        ${inv.reminded_at ? `<p class="page-lead">Reminded on ${escapeHtml(formatShortDate(inv.reminded_at))}</p>` : ""}
+        ${inv.reminded_at ? `<p class="page-lead">Reminded on ${escapeHtml(formatShortDate(inv.reminded_at, businessDisplayTimeZone(user)))}</p>` : ""}
         ${
           inv.sent_at
             ? `<div class="btn-stack">
@@ -1723,6 +1780,8 @@ export function renderAcceptedVersionPage({ user, estimate, record, records, cus
     items: snapshot.items || [],
     business_name: snapshot.business_name || user?.business_name || customerDoc?.business_name,
     doc_number: snapshot.doc_number || estimate?.doc_number || customerDoc?.doc_number,
+    timezone: estimate?.timezone || customerDoc?.timezone || user?.timezone || "",
+    timezone_confirmed: Boolean(estimate?.timezone_confirmed || customerDoc?.timezone_confirmed || user?.timezone_confirmed),
   };
   const approvalTypeLabel =
     record.approval_type === "change_order" ? "Mid-Job Change Order Approval" : "Initial Quote Approval";
@@ -1734,7 +1793,7 @@ export function renderAcceptedVersionPage({ user, estimate, record, records, cus
         : `/e/${customerDoc.share_token}/accepted/${item.id}`;
       const label = item.approval_type === "change_order" ? "Mid-job change" : "Initial quote";
       const active = item.id === record.id ? " · viewing" : "";
-      return `<li><a href="${escapeHtml(href)}">${escapeHtml(label)} (Rev ${escapeHtml(String(item.revision || 1))}) — ${escapeHtml(approvalRecordLine(item))}</a>${active}</li>`;
+      return `<li><a href="${escapeHtml(href)}">${escapeHtml(label)} (Rev ${escapeHtml(String(item.revision || 1))}) — ${escapeHtml(approvalRecordLine(item, businessDisplayTimeZone(doc)))}</a>${active}</li>`;
     })
     .join("");
   const body = `
@@ -1753,7 +1812,7 @@ export function renderAcceptedVersionPage({ user, estimate, record, records, cus
         <div><span class="proof-meta-label">Approval reference</span><strong>#APR-${escapeHtml(String(record.id))}</strong></div>
         <div><span class="proof-meta-label">Quote &amp; revision</span><strong>Estimate #${escapeHtml(String(doc.doc_number || ""))} · Rev ${escapeHtml(String(revNum))}</strong></div>
         <div><span class="proof-meta-label">Approval type</span><strong>${escapeHtml(approvalTypeLabel)}</strong></div>
-        <div><span class="proof-meta-label">Approved</span><strong>${escapeHtml(approvalRecordLine(record))}</strong></div>
+        <div><span class="proof-meta-label">Approved</span><strong>${escapeHtml(approvalRecordLine(record, businessDisplayTimeZone(doc)))}</strong></div>
       </div>
     </section>
     ${
@@ -1765,7 +1824,7 @@ export function renderAcceptedVersionPage({ user, estimate, record, records, cus
         : ""
     }
     <article class="doc-card">
-      <div class="doc-kicker">${escapeHtml(doc.business_name || "")}</div>
+      ${logoImg(doc.logo_data_url || user?.logo_data_url, doc.business_name || "")}<div class="doc-kicker">${escapeHtml(doc.business_name || "")}</div>
       <div class="doc-meta">Estimate #${escapeHtml(String(doc.doc_number || ""))} · Rev ${escapeHtml(String(revNum))} · Approved snapshot</div>
       <h2>${escapeHtml(doc.job_title || "Estimate")}</h2>
       <p>Prepared for ${escapeHtml(doc.customer_name || "Customer")}</p>
@@ -1794,7 +1853,7 @@ export function renderAcceptedVersionPage({ user, estimate, record, records, cus
       ${
         user
           ? `<div class="proof-audit-meta">
-              <span>Timestamp (UTC): ${escapeHtml(record.approved_at || "")}</span>
+              <span>Timestamp (${escapeHtml(formatApprovalStamp(record.approved_at, businessDisplayTimeZone(doc)).zone)}): ${escapeHtml(formatApprovalStamp(record.approved_at, businessDisplayTimeZone(doc)).date)} ${escapeHtml(formatApprovalStamp(record.approved_at, businessDisplayTimeZone(doc)).time)}</span>
               ${record.signer_ip ? ` · <span>IP: ${escapeHtml(record.signer_ip)}</span>` : ""}
               ${record.signer_user_agent ? `<div class="proof-ua">Browser: ${escapeHtml(record.signer_user_agent)}</div>` : ""}
             </div>`
