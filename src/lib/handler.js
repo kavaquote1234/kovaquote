@@ -1,3 +1,4 @@
+import { renderSetupWizardPage } from "../views/setupWizard.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,6 +47,7 @@ import {
   sessionCookie,
   sleep,
   submittedFormValues,
+  maybeCompressResponse,
   wantsJson,
 } from "./http.js";
 import {
@@ -96,7 +98,11 @@ import {
   declineEstimateByToken,
   setEstimateStatus,
   setInvoiceStatus,
+  applyTradeStarterPresets,
+  completeOnboardingWizard,
   setOnboardingDismissed,
+  setOnboardingStep,
+  updateSetupProfile,
   signupSourceCounts,
   updateClient,
   updateEstimate,
@@ -161,6 +167,8 @@ const STATIC_TYPES = {
   ".xml": "application/xml; charset=utf-8",
 };
 
+const STATIC_CACHE = new Map();
+
 function serveStatic(pathname) {
   if (pathname.includes("..") || pathname.includes("\\")) return null;
   const allowed =
@@ -190,11 +198,24 @@ function serveStatic(pathname) {
   const filePath = path.join(PUBLIC_DIR, fileName);
   if (!filePath.startsWith(PUBLIC_DIR) || !fs.existsSync(filePath)) return null;
   const ext = path.extname(filePath).toLowerCase();
-  return new Response(fs.readFileSync(filePath), {
+  let cached = STATIC_CACHE.get(filePath);
+  if (!cached) {
+    const buf = fs.readFileSync(filePath);
+    const stat = fs.statSync(filePath);
+    const etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+    const cacheControl =
+      ext === ".woff2"
+        ? "public, max-age=31536000, immutable"
+        : "public, max-age=3600, stale-while-revalidate=86400";
+    cached = { buf, etag, cacheControl, contentType: STATIC_TYPES[ext] || "application/octet-stream" };
+    if (STATIC_CACHE.size < 128) STATIC_CACHE.set(filePath, cached);
+  }
+  return new Response(cached.buf, {
     status: 200,
     headers: {
-      "content-type": STATIC_TYPES[ext] || "application/octet-stream",
-      "cache-control": ext === ".woff2" ? "public, max-age=31536000, immutable" : "public, max-age=300",
+      "content-type": cached.contentType,
+      "cache-control": cached.cacheControl,
+      etag: cached.etag,
     },
   });
 }
@@ -336,6 +357,13 @@ function isOwnerPath(pathname) {
     pathname === "/" ||
     pathname === "/unpaid" ||
     pathname === "/logout" ||
+    pathname === "/setup" ||
+    pathname.startsWith("/setup/") ||
+    pathname === "/clients" ||
+    pathname.startsWith("/clients/") ||
+    pathname === "/services" ||
+    pathname.startsWith("/services/") ||
+    pathname.startsWith("/onboarding/") ||
     pathname.startsWith("/estimates") ||
     pathname.startsWith("/invoices") ||
     pathname.startsWith("/settings") ||
@@ -471,7 +499,13 @@ function safeNextPath(value) {
   return raw;
 }
 
-export async function handleRequest(request) {
+export async function handleRequest(request, { compress = true } = {}) {
+  const response = await dispatchRequest(request);
+  if (!compress) return response;
+  return maybeCompressResponse(response, request);
+}
+
+async function dispatchRequest(request) {
   const url = new URL(request.url);
   const pathname = url.pathname;
   const rawMethod = request.method || "GET";
@@ -623,6 +657,11 @@ export async function handleRequest(request) {
     if (pubEstMatch) {
       const [, token, action, recordId] = pubEstMatch;
       if (method === "GET" && !action) {
+        const ip = clientIp(request) || "anon";
+        const rl = checkRateLimit(`pub-read:${ip}`, { max: 120, windowMs: 60_000 });
+        if (!rl.allowed) {
+          return applyHeaders(customerHtml(renderErrorPage(429), 429), request);
+        }
         const doc = await getPublicEstimateByToken(token);
         if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
         trackServerEvent(request, { userId: doc.owner_id, eventName: "estimate_public_viewed", path: "/e/:token", label: `#${doc.doc_number}`, metadata: { estimateId: doc.id } });
@@ -702,6 +741,11 @@ export async function handleRequest(request) {
 
     const pubInvMatch = pathname.match(/^\/i\/([A-Za-z0-9_-]{16,64})$/);
     if (pubInvMatch && method === "GET") {
+      const ip = clientIp(request) || "anon";
+      const rl = checkRateLimit(`pub-read:${ip}`, { max: 120, windowMs: 60_000 });
+      if (!rl.allowed) {
+        return applyHeaders(customerHtml(renderErrorPage(429), 429), request);
+      }
       const doc = await getPublicInvoiceByToken(pubInvMatch[1]);
       if (!doc) return applyHeaders(customerHtml(renderNotFoundPage({ customer: true }), 404), request);
       return applyHeaders(customerHtml(renderPublicInvoicePage({ doc })), request);
@@ -857,13 +901,26 @@ export async function handleRequest(request) {
             trackServerEvent(request, { userId: created.user.id, eventName: "signup_completed", path: "/signup", label: created.user.business_name || "" });
           }
           const notice = "If this email can be used, the account is ready. Log in to continue.";
-          if (wantsJson(request)) return applyHeaders(json({ ok: true, notice }), request);
-          if (created.created && created.recoveryCode) {
+          if (created.created && created.user?.id) {
+            if (sessionToken) await deleteSession(sessionToken);
+            const sess = await createSession(created.user.id);
+            const authHeaders = { "set-cookie": sessionCookie(sess.token, request) };
+            if (wantsJson(request)) return applyHeaders(json({ ok: true, notice, setupUrl: "/setup?step=1" }, 200, authHeaders), request);
             return applyHeaders(
-              html(renderAuthPage({ mode: "recovery-done", recoveryCode: created.recoveryCode, notice: "Account created. Save this recovery code, then log in." })),
+              html(
+                renderSetupWizardPage({
+                  user: created.user,
+                  step: 1,
+                  savedItems: [],
+                  recoveryCode: created.recoveryCode || "",
+                }),
+                200,
+                authHeaders,
+              ),
               request,
             );
           }
+          if (wantsJson(request)) return applyHeaders(json({ ok: true, notice }), request);
           return applyHeaders(redirect("/login?notice=signup"), request);
         } catch (err) {
           if (wantsJson(request)) return applyHeaders(json({ error: err.message }, 400), request);
@@ -924,6 +981,7 @@ export async function handleRequest(request) {
         }
         if (delayKey) await clearLoginFailures(delayKey);
         if (ipKey) await clearLoginFailures(ipKey);
+        if (sessionToken) await deleteSession(sessionToken);
         const sess = await createSession(authed.id);
         trackServerEvent(request, { userId: authed.id, eventName: "login", path: "/login", label: authed.business_name || "" });
         const headers = { "set-cookie": sessionCookie(sess.token, request) };
@@ -1079,7 +1137,109 @@ export async function handleRequest(request) {
       }
     }
 
-    if (method === "POST" && pathname === "/onboarding/toggle") {
+    // Guided 5-Step Setup & Feature Tour Wizard (/setup?step=1..5)
+    if (pathname === "/setup" && method === "GET") {
+      const requestedStep = Number.parseInt(url.searchParams.get("step") || "", 10);
+      const defaultStep = user.onboarding_completed_at ? 1 : Math.max(1, Math.min(5, user.onboarding_step || 1));
+      const step = Number.isInteger(requestedStep) && requestedStep >= 1 && requestedStep <= 5 ? requestedStep : defaultStep;
+      const savedItems = await listSavedItems(user.id);
+      const noticeMap = {
+        preset: "Trade starter services added! Edit or remove any item below.",
+        added: "Service added to your price book.",
+        removed: "Service removed.",
+      };
+      const notice = noticeMap[url.searchParams.get("notice")] || "";
+      return applyHeaders(html(renderSetupWizardPage({ user, step, savedItems, notice })), request);
+    }
+
+    if (pathname === "/setup/step/1" && method === "POST") {
+      const body = await readBody(request);
+      try {
+        await updateSetupProfile(user.id, {
+          businessName: body.business_name,
+          businessPhone: body.business_phone,
+          businessEmail: body.business_email,
+          serviceTrade: body.service_trade,
+          defaultTaxPercent: body.default_tax_percent,
+          defaultExpiryDays: body.default_expiry_days,
+          defaultTerms: body.default_terms,
+          timezone: body.timezone,
+        });
+        return applyHeaders(redirect("/setup?step=2"), request);
+      } catch (err) {
+        return applyHeaders(html(renderSetupWizardPage({ user, step: 1, error: err.message, submitted: body }), 400), request);
+      }
+    }
+
+    if (pathname === "/setup/step/2" && method === "POST") {
+      const body = await readBody(request);
+      try {
+        let paymentMethods = extractPaymentMethodsFromBody(body);
+        if (paymentMethods === undefined) {
+          const count = Math.min(12, Math.max(0, Number.parseInt(String(body.pm_count || "0"), 10) || 0));
+          paymentMethods = [];
+          for (let i = 0; i < count; i++) {
+            const type = String(body[`pm_type_${i}`] || "custom").trim();
+            const label = String(body[`pm_label_${i}`] || "").trim();
+            const itemUrl = String(body[`pm_url_${i}`] || "").trim();
+            const instr = String(body[`pm_instructions_${i}`] || "").trim();
+            const id = String(body[`pm_id_${i}`] || `wiz_${i + 1}`).trim();
+            const qrEnabled = body[`pm_qr_${i}`] === "1" || body[`pm_qr_${i}`] === "true" || body[`pm_qr_${i}`] === "on";
+            if (!label && !itemUrl && !instr) continue;
+            paymentMethods.push({ id, type, label, url: itemUrl, instructions: instr, qr_enabled: qrEnabled, enabled: true, order: i });
+          }
+        }
+        await updatePaymentSettings(user.id, {
+          paymentInstructions: body.payment_instructions,
+          paymentMethods,
+        });
+        await setOnboardingStep(user.id, 3);
+        return applyHeaders(redirect("/setup?step=3"), request);
+      } catch (err) {
+        return applyHeaders(html(renderSetupWizardPage({ user, step: 2, error: err.message, submitted: body }), 400), request);
+      }
+    }
+
+    if (pathname === "/setup/step/3/preset" && method === "POST") {
+      const body = await readBody(request);
+      try {
+        await applyTradeStarterPresets(user.id, body.trade);
+        return applyHeaders(redirect("/setup?step=3&notice=preset"), request);
+      } catch (err) {
+        const savedItems = await listSavedItems(user.id);
+        return applyHeaders(html(renderSetupWizardPage({ user, step: 3, savedItems, error: err.message }), 400), request);
+      }
+    }
+
+    if (pathname === "/setup/step/3/add" && method === "POST") {
+      const body = await readBody(request);
+      try {
+        await createSavedItem(user.id, body);
+        return applyHeaders(redirect("/setup?step=3&notice=added"), request);
+      } catch (err) {
+        const savedItems = await listSavedItems(user.id);
+        return applyHeaders(html(renderSetupWizardPage({ user, step: 3, savedItems, error: err.message, submitted: body }), 400), request);
+      }
+    }
+
+    const setupDelSvc = pathname.match(/^\/setup\/step\/3\/delete\/(\d+)$/);
+    if (setupDelSvc && method === "POST") {
+      const deleted = await deleteSavedItem(user.id, Number(setupDelSvc[1]));
+      if (!deleted) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+      return applyHeaders(redirect("/setup?step=3&notice=removed"), request);
+    }
+
+    if (pathname === "/setup/step/3/next" && method === "POST") {
+      await setOnboardingStep(user.id, 4);
+      return applyHeaders(redirect("/setup?step=4"), request);
+    }
+
+    if (pathname === "/setup/complete" && method === "POST") {
+      await completeOnboardingWizard(user.id);
+      return applyHeaders(redirect("/setup?step=5"), request);
+    }
+
+        if (method === "POST" && pathname === "/onboarding/toggle") {
       const body = await readBody(request);
       const dismissed = body.dismissed === "1" || body.dismissed === "true" || body.dismissed === true;
       await setOnboardingDismissed(user.id, dismissed);
@@ -1164,7 +1324,8 @@ export async function handleRequest(request) {
         }
       }
       if (sub === "delete" && method === "POST") {
-        await deleteClient(user.id, clientId);
+        const deleted = await deleteClient(user.id, clientId);
+        if (!deleted) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
         return applyHeaders(redirect("/clients?notice=deleted"), request);
       }
     }
@@ -1208,7 +1369,8 @@ export async function handleRequest(request) {
         }
       }
       if (sub === "delete" && method === "POST") {
-        await deleteSavedItem(user.id, itemId);
+        const deleted = await deleteSavedItem(user.id, itemId);
+        if (!deleted) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
         return applyHeaders(redirect("/services?notice=deleted"), request);
       }
     }
@@ -1808,7 +1970,8 @@ export async function handleRequest(request) {
 
     const delSavedMatch = pathname.match(/^\/settings\/saved-items\/(\d+)\/delete$/);
     if (delSavedMatch && method === "POST") {
-      await deleteSavedItem(user.id, Number(delSavedMatch[1]));
+      const deleted = await deleteSavedItem(user.id, Number(delSavedMatch[1]));
+      if (!deleted) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
       return applyHeaders(redirect("/settings"), request);
     }
 

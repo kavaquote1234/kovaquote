@@ -617,15 +617,28 @@ function sendChoicePills(selected, { name = "send_via", attr = "" } = {}) {
 }
 
 export function renderEstimateBuilderPage({ user, estimate, savedItems, clients = [], prefillClient = null, error, submitted, usage }) {
-  const src = submitted || estimate || (prefillClient
-    ? {
-        client_id: prefillClient.id,
-        customer_name: prefillClient.name,
-        customer_contact: prefillClient.phone,
-        customer_email: prefillClient.email,
-        job_site: prefillClient.address,
-      }
-    : {});
+  const wizardDefaults =
+    !submitted && !estimate && (user?.onboarding_step >= 2 || user?.onboarding_completed_at)
+      ? {
+          tax_percent: user.default_tax_bps ? formatTaxPercent(user.default_tax_bps) : "",
+          not_included: user.default_terms || "",
+          valid_until: user.default_expiry_days
+            ? new Date(Date.now() + user.default_expiry_days * 86400000).toISOString().slice(0, 10)
+            : "",
+        }
+      : {};
+  const src = submitted || estimate || {
+    ...wizardDefaults,
+    ...(prefillClient
+      ? {
+          client_id: prefillClient.id,
+          customer_name: prefillClient.name,
+          customer_contact: prefillClient.phone,
+          customer_email: prefillClient.email,
+          job_site: prefillClient.address,
+        }
+      : {}),
+  };
   const items = submitted?.items || estimate?.items || [];
   const isEdit = Boolean(estimate);
   const chips = savedItems
@@ -1572,6 +1585,15 @@ export function renderSettingsPage({ user, savedItems, message, error, recoveryC
     <div class="page-head"><h1>Settings</h1></div>
     ${message ? `<div class="banner banner-green">${escapeHtml(message)}</div>` : ""}
     ${error ? `<div class="banner banner-red">${escapeHtml(error)}</div>` : ""}
+    <section class="card wizard-settings-banner">
+      <div class="wizard-settings-row">
+        <div>
+          <h2 class="card-title" style="margin-bottom:4px">Guided Setup &amp; Feature Tour</h2>
+          <p class="muted" style="margin:0">Walk through your business profile, defaults, payment options (0% cut), starter services, and how KovaQuote works step by step.</p>
+        </div>
+        <a class="btn btn-primary btn-sm" href="/setup?step=1">${user.onboarding_completed_at ? "Re-open Setup Wizard" : "Launch Setup Wizard"}</a>
+      </div>
+    </section>
     <section class="card">
       <h2 class="card-title">Business</h2>
       <form method="POST" action="/settings">

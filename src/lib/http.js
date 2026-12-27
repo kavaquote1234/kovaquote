@@ -1,3 +1,4 @@
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
 import {
   CLIENT_IP_HEADER,
   MAX_BODY_BYTES,
@@ -50,7 +51,7 @@ export function securityHeaders(request) {
   const headers = {
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
-    "referrer-policy": "no-referrer",
+    "referrer-policy": "strict-origin-when-cross-origin",
     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
     "cross-origin-opener-policy": "same-origin",
     "x-dns-prefetch-control": "off",
@@ -322,4 +323,40 @@ export function submittedFormValues(body) {
       price: str(it.price),
     })),
   };
+}
+
+
+const COMPRESSIBLE_RE = /^(?:text\/|application\/(?:javascript|json|xml|manifest\+json)|image\/svg\+xml)/i;
+const MIN_COMPRESS_BYTES = 1024;
+
+export async function maybeCompressResponse(response, request) {
+  if (!response || request.method === "HEAD") return response;
+  if (response.status === 204 || response.status === 304 || (response.status >= 300 && response.status < 400)) {
+    return response;
+  }
+  if (response.headers.has("content-encoding")) return response;
+  const contentType = response.headers.get("content-type") || "";
+  if (!COMPRESSIBLE_RE.test(contentType)) return response;
+  const ae = (request.headers.get("accept-encoding") || "").toLowerCase();
+  const useBr = ae.includes("br");
+  const useGzip = !useBr && ae.includes("gzip");
+  if (!useBr && !useGzip) return response;
+
+  const raw = Buffer.from(await response.arrayBuffer());
+  if (raw.length < MIN_COMPRESS_BYTES) {
+    return new Response(raw, { status: response.status, headers: response.headers });
+  }
+  const compressed = useBr
+    ? brotliCompressSync(raw, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } })
+    : gzipSync(raw, { level: 6 });
+  if (compressed.length >= raw.length) {
+    return new Response(raw, { status: response.status, headers: response.headers });
+  }
+  const headers = new Headers(response.headers);
+  headers.set("content-encoding", useBr ? "br" : "gzip");
+  headers.set("content-length", String(compressed.length));
+  const existingVary = headers.get("vary");
+  if (!existingVary) headers.set("vary", "Accept-Encoding");
+  else if (!existingVary.toLowerCase().includes("accept-encoding")) headers.set("vary", `${existingVary}, Accept-Encoding`);
+  return new Response(compressed, { status: response.status, headers });
 }

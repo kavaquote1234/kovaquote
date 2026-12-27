@@ -87,7 +87,7 @@ function safeJsonObject(value, fallback = null) {
 }
 
 const USER_COLUMNS =
-  "id, email, business_name, business_phone, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, payment_methods, esignature_default, onboarding_dismissed, next_doc_number, plan, timezone, timezone_confirmed, stripe_customer_id, stripe_subscription_id, utm_source, utm_medium, utm_campaign, referrer_host, created_at";
+  "id, email, business_name, business_phone, business_email, service_trade, default_tax_bps, default_expiry_days, default_terms, onboarding_step, onboarding_completed_at, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, payment_methods, esignature_default, onboarding_dismissed, next_doc_number, plan, timezone, timezone_confirmed, stripe_customer_id, stripe_subscription_id, utm_source, utm_medium, utm_campaign, referrer_host, created_at";
 
 function publicUser(row) {
   if (!row) return null;
@@ -96,6 +96,13 @@ function publicUser(row) {
     email: row.email,
     business_name: row.business_name,
     business_phone: row.business_phone || "",
+    business_email: row.business_email || "",
+    service_trade: row.service_trade || "",
+    default_tax_bps: row.default_tax_bps == null ? 0 : asInt(row.default_tax_bps),
+    default_expiry_days: row.default_expiry_days == null ? 14 : asInt(row.default_expiry_days),
+    default_terms: row.default_terms || "",
+    onboarding_step: row.onboarding_step == null ? 1 : asInt(row.onboarding_step),
+    onboarding_completed_at: asIso(row.onboarding_completed_at),
     message_settings: parseMessageSettings(row.message_settings),
     payment_instructions: row.payment_instructions,
     pay_venmo: row.pay_venmo || "",
@@ -623,7 +630,7 @@ export async function getUserBySessionToken(token) {
   if (!token) return null;
   const tokenHash = hashSessionToken(token);
   const rows = await sql(
-    `SELECT u.id, u.email, u.business_name, u.business_phone, u.message_settings, u.payment_instructions, u.pay_venmo, u.pay_cashapp, u.pay_paypal, u.pay_zelle, u.pay_links, u.payment_methods, u.esignature_default, u.onboarding_dismissed, u.next_doc_number, u.plan, u.timezone, u.timezone_confirmed, u.stripe_customer_id, u.stripe_subscription_id, u.utm_source, u.utm_medium, u.utm_campaign, u.referrer_host, u.created_at, s.expires_at
+    `SELECT u.id, u.email, u.business_name, u.business_phone, u.business_email, u.service_trade, u.default_tax_bps, u.default_expiry_days, u.default_terms, u.onboarding_step, u.onboarding_completed_at, u.message_settings, u.payment_instructions, u.pay_venmo, u.pay_cashapp, u.pay_paypal, u.pay_zelle, u.pay_links, u.payment_methods, u.esignature_default, u.onboarding_dismissed, u.next_doc_number, u.plan, u.timezone, u.timezone_confirmed, u.stripe_customer_id, u.stripe_subscription_id, u.utm_source, u.utm_medium, u.utm_campaign, u.referrer_host, u.created_at, s.expires_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1`,
@@ -795,6 +802,169 @@ export async function updateClient(ownerId, clientId, { name, phone, email, addr
 export async function deleteClient(ownerId, clientId) {
   const rows = await sql("DELETE FROM clients WHERE id = $1 AND owner_id = $2 RETURNING id", [clientId, ownerId]);
   return rows.length > 0;
+}
+
+export const TRADE_STARTER_PRESETS = {
+  cleaning: {
+    label: "Cleaning",
+    items: [
+      { description: "Standard Home Cleaning", unit: "visit", price: "165.00" },
+      { description: "Deep Clean (Kitchen & Baths)", unit: "job", price: "285.00" },
+      { description: "Move-In / Move-Out Clean", unit: "job", price: "390.00" },
+    ],
+  },
+  landscaping: {
+    label: "Landscaping",
+    items: [
+      { description: "Lawn Mowing & Edging", unit: "visit", price: "65.00" },
+      { description: "Mulch Installation (per yard)", unit: "yard", price: "120.00" },
+      { description: "Spring / Fall Yard Cleanup", unit: "job", price: "295.00" },
+    ],
+  },
+  handyman: {
+    label: "Handyman",
+    items: [
+      { description: "Service Call & First Hour", unit: "hour", price: "95.00" },
+      { description: "Drywall Patch & Paint Touch-Up", unit: "job", price: "185.00" },
+      { description: "Ceiling Fan / Light Fixture Install", unit: "fixture", price: "145.00" },
+    ],
+  },
+  plumbing: {
+    label: "Plumbing",
+    items: [
+      { description: "Diagnostic / Service Visit", unit: "visit", price: "99.00" },
+      { description: "Drain Clearing", unit: "job", price: "175.00" },
+      { description: "Faucet or Toilet Replacement (Labor)", unit: "unit", price: "240.00" },
+    ],
+  },
+  electrical: {
+    label: "Electrical",
+    items: [
+      { description: "Electrical Troubleshooting", unit: "hour", price: "115.00" },
+      { description: "GFCI Outlet Replacement", unit: "outlet", price: "135.00" },
+      { description: "Dedicated Circuit Install", unit: "job", price: "375.00" },
+    ],
+  },
+  hvac: {
+    label: "HVAC",
+    items: [
+      { description: "Seasonal AC / Furnace Tune-Up", unit: "visit", price: "129.00" },
+      { description: "Smart Thermostat Installation", unit: "unit", price: "195.00" },
+      { description: "System Diagnostic & Inspection", unit: "visit", price: "99.00" },
+    ],
+  },
+  painting: {
+    label: "Painting",
+    items: [
+      { description: "Interior Room Paint (Walls, 2 Coats)", unit: "room", price: "425.00" },
+      { description: "Baseboards & Trim Painting", unit: "room", price: "150.00" },
+      { description: "Accent Wall Paint", unit: "wall", price: "210.00" },
+    ],
+  },
+  pressure_washing: {
+    label: "Pressure Washing",
+    items: [
+      { description: "Driveway & Walkway Wash", unit: "job", price: "225.00" },
+      { description: "Full House Soft Wash", unit: "job", price: "360.00" },
+      { description: "Deck or Patio Wash", unit: "job", price: "190.00" },
+    ],
+  },
+};
+
+export async function updateSetupProfile(
+  userId,
+  { businessName, businessPhone, businessEmail, serviceTrade, defaultTaxPercent, defaultExpiryDays, defaultTerms, timezone } = {},
+) {
+  const cleanBiz = cleanText(businessName, 120);
+  if (!cleanBiz) throw new Error("Business name is required.");
+  const cleanPhone = cleanText(businessPhone, 40);
+  let cleanEmail = cleanText(businessEmail, 200).toLowerCase();
+  if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error("Enter a valid business email address, or leave it blank.");
+  }
+  const cleanTrade = cleanText(serviceTrade, 60);
+  const taxBps =
+    defaultTaxPercent !== undefined && String(defaultTaxPercent).trim() !== ""
+      ? parseTaxPercentToBps(defaultTaxPercent)
+      : 0;
+  let expiryDays = 14;
+  if (defaultExpiryDays !== undefined && String(defaultExpiryDays).trim() !== "") {
+    const parsed = Number.parseInt(String(defaultExpiryDays).trim(), 10);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 365) {
+      throw new Error("Quote expiry days must be a whole number between 1 and 365.");
+    }
+    expiryDays = parsed;
+  }
+  const cleanTerms = cleanText(defaultTerms, 600);
+  const cleanZone = String(timezone || "").trim();
+  if (cleanZone && normalizeTimeZone(cleanZone) !== cleanZone) {
+    throw new Error("Choose a valid time zone.");
+  }
+
+  if (cleanZone) {
+    await sql(
+      `UPDATE users
+       SET business_name = $1,
+           business_phone = $2,
+           business_email = $3,
+           service_trade = $4,
+           default_tax_bps = $5,
+           default_expiry_days = $6,
+           default_terms = $7,
+           timezone = $8,
+           timezone_confirmed = TRUE,
+           onboarding_step = GREATEST(onboarding_step, 2)
+       WHERE id = $9`,
+      [cleanBiz, cleanPhone, cleanEmail, cleanTrade, taxBps, expiryDays, cleanTerms, cleanZone, userId],
+    );
+  } else {
+    await sql(
+      `UPDATE users
+       SET business_name = $1,
+           business_phone = $2,
+           business_email = $3,
+           service_trade = $4,
+           default_tax_bps = $5,
+           default_expiry_days = $6,
+           default_terms = $7,
+           onboarding_step = GREATEST(onboarding_step, 2)
+       WHERE id = $8`,
+      [cleanBiz, cleanPhone, cleanEmail, cleanTrade, taxBps, expiryDays, cleanTerms, userId],
+    );
+  }
+  return getUserById(userId);
+}
+
+export async function setOnboardingStep(userId, step) {
+  const n = Math.max(1, Math.min(5, Number.parseInt(String(step), 10) || 1));
+  await sql("UPDATE users SET onboarding_step = GREATEST(onboarding_step, $1) WHERE id = $2", [n, userId]);
+  return getUserById(userId);
+}
+
+export async function completeOnboardingWizard(userId) {
+  await sql(
+    "UPDATE users SET onboarding_step = 5, onboarding_completed_at = COALESCE(onboarding_completed_at, NOW()) WHERE id = $1",
+    [userId],
+  );
+  return getUserById(userId);
+}
+
+export async function applyTradeStarterPresets(userId, tradeKey) {
+  const preset = TRADE_STARTER_PRESETS[String(tradeKey || "").trim().toLowerCase()];
+  if (!preset) throw new Error("Choose a valid trade starter preset.");
+  const existing = await listSavedItems(userId);
+  const existingNames = new Set(existing.map((it) => it.description.trim().toLowerCase()));
+  const created = [];
+  for (const item of preset.items) {
+    if (existingNames.has(item.description.trim().toLowerCase())) continue;
+    const saved = await createSavedItem(userId, item);
+    created.push(saved);
+  }
+  await sql("UPDATE users SET service_trade = CASE WHEN service_trade = '' THEN $1 ELSE service_trade END WHERE id = $2", [
+    preset.label,
+    userId,
+  ]);
+  return { presetLabel: preset.label, created };
 }
 
 export async function setOnboardingDismissed(userId, dismissed) {
@@ -1032,7 +1202,7 @@ export async function createEstimate(user, payload = {}) {
   const jobTitle = cleanText(payload.job_title, 160);
   const notIncluded = cleanText(payload.not_included, 500);
   const notes = cleanText(payload.notes, 1000);
-  const paymentInstructions = cleanText(payload.payment_instructions, 500);
+  const paymentInstructions = cleanPaymentInstructions(payload.payment_instructions);
   const validUntil = cleanText(payload.valid_until, 40);
   const taxRateBps = parseTaxPercentToBps(payload.tax_percent ?? 0);
   const discountCents = parseDiscountToCents(payload.discount ?? 0);
@@ -1149,7 +1319,7 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
       payload.notes !== undefined ? cleanText(payload.notes, 1000) : existing.notes || "";
     const paymentInstructions =
       payload.payment_instructions !== undefined
-        ? cleanText(payload.payment_instructions, 500)
+        ? cleanPaymentInstructions(payload.payment_instructions)
         : existing.payment_instructions || "";
     const clientId =
       payload.client_id !== undefined

@@ -6,10 +6,29 @@ const databaseUrl = () => process.env.DATABASE_URL?.trim() ?? "";
 const published = () => (process.env.CURSOR_APP_ID?.trim() ?? "") !== "";
 const cache = globalThis;
 
+function getPool() {
+  if (!cache.kovaPool) {
+    const max = Math.max(2, Math.min(25, Number(process.env.PG_POOL_MAX || 10)));
+    const pool = new pg.Pool({
+      connectionString: databaseUrl(),
+      max,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+      statement_timeout: 15_000,
+      query_timeout: 15_000,
+      allowExitOnIdle: true,
+    });
+    pool.on("error", (err) => {
+      console.error("[pg-pool] unexpected idle client error:", err?.message || err);
+    });
+    cache.kovaPool = pool;
+  }
+  return cache.kovaPool;
+}
+
 export async function sql(text, params = []) {
   if (databaseUrl() !== "") {
-    cache.kovaPool ??= new pg.Pool({ connectionString: databaseUrl(), max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000 });
-    return (await cache.kovaPool.query(text, params)).rows;
+    return (await getPool().query(text, params)).rows;
   }
   const building =
     process.env.npm_lifecycle_event === "build" || process.env.NEXT_PHASE === "phase-production-build";
@@ -25,8 +44,7 @@ export async function sql(text, params = []) {
 
 export async function withTransaction(fn) {
   if (databaseUrl() !== "") {
-    cache.kovaPool ??= new pg.Pool({ connectionString: databaseUrl(), max: 5 });
-    const client = await cache.kovaPool.connect();
+    const client = await getPool().connect();
     try {
       await client.query("BEGIN");
       const tx = {
@@ -36,7 +54,7 @@ export async function withTransaction(fn) {
       await client.query("COMMIT");
       return result;
     } catch (error) {
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch(() => undefined);
       throw error;
     } finally {
       client.release();

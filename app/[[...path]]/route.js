@@ -12,7 +12,7 @@ function sanitizeExternalRequest(request) {
 }
 
 async function route(request) {
-  return handleRequest(sanitizeExternalRequest(request));
+  return handleRequest(sanitizeExternalRequest(request), { compress: false });
 }
 
 export const GET = route;

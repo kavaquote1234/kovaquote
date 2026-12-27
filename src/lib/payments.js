@@ -429,5 +429,9 @@ export function payLinksText(links) {
 }
 
 export function cleanPaymentInstructions(value) {
-  return cleanText(value, 600);
+  const cleaned = cleanText(value, 600);
+  if (/(?:javascript|data|vbscript)\s*:/i.test(cleaned)) {
+    throw new Error("Payment instructions cannot contain javascript:, data:, or vbscript: links.");
+  }
+  return cleaned;
 }

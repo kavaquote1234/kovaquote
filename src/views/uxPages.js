@@ -14,10 +14,13 @@ export function renderOnboardingChecklist(onboarding) {
           <strong>Setup guide (${completedCount}/${totalSteps} complete)</strong>
           <span class="muted"> · Follow the 5-step quote-to-paid workflow anytime.</span>
         </div>
-        <form method="POST" action="/onboarding/toggle">
-          <input type="hidden" name="dismissed" value="0">
-          <button type="submit" class="btn btn-secondary btn-sm">Show setup guide</button>
-        </form>
+        <div class="action-row-inline">
+          <a href="/setup?step=1" class="btn btn-primary btn-sm">Open Setup Wizard</a>
+          <form method="POST" action="/onboarding/toggle">
+            <input type="hidden" name="dismissed" value="0">
+            <button type="submit" class="btn btn-secondary btn-sm">Show setup guide</button>
+          </form>
+        </div>
       </div>
     </section>`;
   }
@@ -48,10 +51,13 @@ export function renderOnboardingChecklist(onboarding) {
         <div class="onboarding-kicker">${allDone ? "All 5 steps complete" : `Step-by-step workflow · ${completedCount} of ${totalSteps} done`}</div>
         <h2 class="onboarding-title">${allDone ? "Your KovaQuote workflow is ready" : "How KovaQuote works — 5 clear steps"}</h2>
       </div>
-      <form method="POST" action="/onboarding/toggle">
-        <input type="hidden" name="dismissed" value="1">
-        <button type="submit" class="btn btn-secondary btn-sm">${allDone ? "Collapse guide" : "Hide for now"}</button>
-      </form>
+      <div class="action-row-inline">
+        <a href="/setup" class="btn btn-primary btn-sm">Setup Wizard</a>
+        <form method="POST" action="/onboarding/toggle">
+          <input type="hidden" name="dismissed" value="1">
+          <button type="submit" class="btn btn-secondary btn-sm">${allDone ? "Collapse guide" : "Hide for now"}</button>
+        </form>
+      </div>
     </div>
     <div class="onboarding-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Setup progress">
       <div class="onboarding-progress-fill" style="width:${pct}%"></div>
