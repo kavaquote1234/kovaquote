@@ -55,24 +55,33 @@ import {
   consumePasswordReset,
   consumeRecoveryCode,
   convertEstimateToInvoice,
+  createClient,
   createEstimate,
   createPasswordReset,
   createSavedItem,
   createSession,
+  createStandaloneInvoice,
   createDemoRequest,
   createUser,
+  deleteClient,
   deleteEstimate,
+  deleteInvoice,
   deleteSavedItem,
   deleteSession,
+  duplicateEstimate,
   getApprovalRecordForOwner,
+  getClientForOwner,
   getEstimateForOwner,
   getLoginLock,
   getInvoiceForOwner,
+  getOnboardingState,
   getPlanUsage,
   getPublicApprovalRecord,
   getPublicEstimateByToken,
   getPublicInvoiceByToken,
+  getSavedItemForOwner,
   getUserBySessionToken,
+  listClients,
   listSavedItems,
   listUnpaidInvoices,
   listWorkspaceRecords,
@@ -87,13 +96,23 @@ import {
   declineEstimateByToken,
   setEstimateStatus,
   setInvoiceStatus,
+  setOnboardingDismissed,
   signupSourceCounts,
+  updateClient,
   updateEstimate,
+  updateInvoice,
   updateMessageSettings,
   updatePaymentSettings,
+  updateSavedItem,
   updateUserSettings,
 } from "./store.js";
 import { normalizeWorkspaceSort } from "../views/pages.js";
+import {
+  renderClientEditPage,
+  renderClientsPage,
+  renderInvoiceBuilderPage,
+  renderServicesPage,
+} from "../views/uxPages.js";
 import { renderHomePage as renderMarketingHomePage } from "../views/marketing/home.js";
 import { renderHowItWorksPage } from "../views/marketing/howItWorks.js";
 import { renderMarketingPricingPage } from "../views/marketing/pricing.js";
@@ -215,6 +234,7 @@ function isRead(method) {
 
 function estimatePayloadFromBody(body) {
   return {
+    client_id: body.client_id,
     customer_name: body.customer_name,
     customer_contact: body.customer_contact,
     customer_phone: body.customer_phone,
@@ -222,10 +242,35 @@ function estimatePayloadFromBody(body) {
     job_site: body.job_site,
     job_title: body.job_title,
     not_included: body.not_included,
+    notes: body.notes,
+    payment_instructions: body.payment_instructions,
     valid_until: body.valid_until,
     tax_percent: body.tax_percent,
+    discount: body.discount,
     deposit: body.deposit,
     esignature_enabled: body.esignature_enabled,
+    items: extractFormItems(body),
+  };
+}
+
+function invoicePayloadFromBody(body) {
+  return {
+    client_id: body.client_id,
+    customer_name: body.customer_name,
+    customer_contact: body.customer_contact,
+    customer_phone: body.customer_phone,
+    customer_email: body.customer_email,
+    job_site: body.job_site,
+    job_title: body.job_title,
+    due_label: body.due_label,
+    notes: body.notes,
+    payment_instructions: body.payment_instructions,
+    payment_link: body.payment_link,
+    payment_link_label: body.payment_link_label,
+    tax_percent: body.tax_percent,
+    discount: body.discount,
+    deposit: body.deposit,
+    status: body.status,
     items: extractFormItems(body),
   };
 }
@@ -1034,15 +1079,30 @@ export async function handleRequest(request) {
       }
     }
 
+    if (method === "POST" && pathname === "/onboarding/toggle") {
+      const body = await readBody(request);
+      const dismissed = body.dismissed === "1" || body.dismissed === "true" || body.dismissed === true;
+      await setOnboardingDismissed(user.id, dismissed);
+      return applyHeaders(redirect("/"), request);
+    }
+
     if (method === "GET" && pathname === "/") {
       const filter = ["all", "estimates", "invoices"].includes(url.searchParams.get("filter"))
         ? url.searchParams.get("filter")
         : "all";
-      const records = await listWorkspaceRecords(user.id);
-      const usage = await getPlanUsage(user);
+      const [records, usage, onboarding] = await Promise.all([
+        listWorkspaceRecords(user.id),
+        getPlanUsage(user),
+        getOnboardingState(user.id, user),
+      ]);
       const sort = normalizeWorkspaceSort(url.searchParams.get("sort"));
+      const noticeParam = url.searchParams.get("notice");
+      const notice =
+        noticeParam === "invoice_deleted"
+          ? "Invoice deleted."
+          : workspaceNotice(url);
       return applyHeaders(
-        html(renderHomePage({ user, records, filter, usage, sort, notice: workspaceNotice(url), basePath: "/" })),
+        html(renderHomePage({ user, records, filter, usage, sort, notice, basePath: "/", onboarding })),
         request,
       );
     }
@@ -1050,13 +1110,107 @@ export async function handleRequest(request) {
     if (method === "GET" && pathname === "/estimates") {
       const requested = url.searchParams.get("filter");
       const filter = ["all", "estimates", "invoices"].includes(requested) ? requested : "estimates";
-      const records = await listWorkspaceRecords(user.id);
-      const usage = await getPlanUsage(user);
+      const [records, usage, onboarding] = await Promise.all([
+        listWorkspaceRecords(user.id),
+        getPlanUsage(user),
+        getOnboardingState(user.id, user),
+      ]);
       const sort = normalizeWorkspaceSort(url.searchParams.get("sort"));
       return applyHeaders(
-        html(renderHomePage({ user, records, filter, usage, sort, notice: workspaceNotice(url), basePath: "/estimates" })),
+        html(renderHomePage({ user, records, filter, usage, sort, notice: workspaceNotice(url), basePath: "/estimates", onboarding })),
         request,
       );
+    }
+
+    // Clients directory CRUD
+    if (pathname === "/clients") {
+      if (method === "GET") {
+        const clients = await listClients(user.id);
+        const noticeMap = { created: "Client saved.", updated: "Client updated.", deleted: "Client deleted." };
+        const notice = noticeMap[url.searchParams.get("notice")] || "";
+        return applyHeaders(html(renderClientsPage({ user, clients, notice })), request);
+      }
+      if (method === "POST") {
+        const body = await readBody(request);
+        try {
+          await createClient(user.id, body);
+          return applyHeaders(redirect("/clients?notice=created"), request);
+        } catch (err) {
+          const clients = await listClients(user.id);
+          return applyHeaders(html(renderClientsPage({ user, clients, error: err.message, submitted: body }), 400), request);
+        }
+      }
+    }
+
+    const clientRoute = pathname.match(/^\/clients\/(\d+)\/(edit|delete)$/);
+    if (clientRoute) {
+      const clientId = Number(clientRoute[1]);
+      const sub = clientRoute[2];
+      if (sub === "edit" && method === "GET") {
+        const client = await getClientForOwner(user.id, clientId);
+        if (!client) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        return applyHeaders(html(renderClientEditPage({ user, client })), request);
+      }
+      if (sub === "edit" && method === "POST") {
+        const body = await readBody(request);
+        try {
+          const updated = await updateClient(user.id, clientId, body);
+          if (!updated) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(redirect("/clients?notice=updated"), request);
+        } catch (err) {
+          const client = await getClientForOwner(user.id, clientId);
+          if (!client) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(html(renderClientEditPage({ user, client, error: err.message, submitted: body }), 400), request);
+        }
+      }
+      if (sub === "delete" && method === "POST") {
+        await deleteClient(user.id, clientId);
+        return applyHeaders(redirect("/clients?notice=deleted"), request);
+      }
+    }
+
+    // Saved Services / Price Book CRUD
+    if (pathname === "/services") {
+      if (method === "GET") {
+        const savedItems = await listSavedItems(user.id);
+        const editId = Number.parseInt(url.searchParams.get("edit") || "", 10);
+        const editItem = Number.isInteger(editId) ? savedItems.find((s) => s.id === editId) || null : null;
+        const noticeMap = { created: "Service saved.", updated: "Service updated.", deleted: "Service deleted." };
+        const notice = noticeMap[url.searchParams.get("notice")] || "";
+        return applyHeaders(html(renderServicesPage({ user, savedItems, notice, editItem })), request);
+      }
+      if (method === "POST") {
+        const body = await readBody(request);
+        try {
+          await createSavedItem(user.id, body);
+          return applyHeaders(redirect("/services?notice=created"), request);
+        } catch (err) {
+          const savedItems = await listSavedItems(user.id);
+          return applyHeaders(html(renderServicesPage({ user, savedItems, error: err.message, submitted: body }), 400), request);
+        }
+      }
+    }
+
+    const serviceRoute = pathname.match(/^\/(?:services|settings\/saved-items)\/(\d+)\/(edit|delete)$/);
+    if (serviceRoute && pathname.startsWith("/services/")) {
+      const itemId = Number(serviceRoute[1]);
+      const sub = serviceRoute[2];
+      if (sub === "edit" && method === "POST") {
+        const body = await readBody(request);
+        try {
+          const updated = await updateSavedItem(user.id, itemId, body);
+          if (!updated) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(redirect("/services?notice=updated"), request);
+        } catch (err) {
+          const savedItems = await listSavedItems(user.id);
+          const editItem = await getSavedItemForOwner(user.id, itemId);
+          return applyHeaders(html(renderServicesPage({ user, savedItems, error: err.message, editItem }), 400), request);
+        }
+      }
+      if (sub === "delete" && method === "POST") {
+        await deleteSavedItem(user.id, itemId);
+        return applyHeaders(redirect("/services?notice=deleted"), request);
+      }
     }
 
     if (method === "GET" && pathname === "/unpaid") {
@@ -1213,8 +1367,10 @@ export async function handleRequest(request) {
         trackServerEvent(request, { userId: user.id, eventName: "free_limit_hit", path: "/estimates/new" });
         return applyHeaders(html(renderLimitPage({ user, usage, billingReady }), 402), request);
       }
-      const savedItems = await listSavedItems(user.id);
-      return applyHeaders(html(renderEstimateBuilderPage({ user, estimate: null, savedItems, usage })), request);
+      const [savedItems, clients] = await Promise.all([listSavedItems(user.id), listClients(user.id)]);
+      const prefillId = Number.parseInt(url.searchParams.get("client_id") || "", 10);
+      const prefillClient = Number.isInteger(prefillId) ? clients.find((c) => c.id === prefillId) || null : null;
+      return applyHeaders(html(renderEstimateBuilderPage({ user, estimate: null, savedItems, clients, prefillClient, usage })), request);
     }
 
     if (method === "POST" && pathname === "/estimates/save") {
@@ -1246,7 +1402,7 @@ export async function handleRequest(request) {
       }
     }
 
-    const estRoute = pathname.match(/^\/estimates\/(\d+)(?:\/(edit|save|convert|send|accepted|approvals|delete|status)(?:\/(\d+))?)?$/);
+    const estRoute = pathname.match(/^\/estimates\/(\d+)(?:\/(edit|save|convert|send|accepted|approvals|delete|status|duplicate)(?:\/(\d+))?)?$/);
     if (estRoute) {
       const estId = Number(estRoute[1]);
       const sub = estRoute[2];
@@ -1277,11 +1433,26 @@ export async function handleRequest(request) {
           request,
         );
       }
+      if (sub === "duplicate" && method === "POST") {
+        try {
+          const copy = await duplicateEstimate(user, estId);
+          if (!copy) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(redirect(`/estimates/${copy.id}/edit`), request);
+        } catch (err) {
+          if (err.statusCode === 402) {
+            const usage = await getPlanUsage(user);
+            return applyHeaders(html(renderLimitPage({ user, usage, billingReady }), 402), request);
+          }
+          const est = await getEstimateForOwner(user.id, estId);
+          if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(html(renderEstimatePreviewPage({ user, estimate: est, baseUrl, error: err.message }), 400), request);
+        }
+      }
       if (sub === "edit" && method === "GET") {
         const est = await getEstimateForOwner(user.id, estId);
         if (!est) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
-        const savedItems = await listSavedItems(user.id);
-        return applyHeaders(html(renderEstimateBuilderPage({ user, estimate: est, savedItems })), request);
+        const [savedItems, clients] = await Promise.all([listSavedItems(user.id), listClients(user.id)]);
+        return applyHeaders(html(renderEstimateBuilderPage({ user, estimate: est, savedItems, clients })), request);
       }
       if (sub === "save" && method === "POST") {
         const body = await readBody(request);
@@ -1355,14 +1526,65 @@ export async function handleRequest(request) {
       }
     }
 
-    const invRoute = pathname.match(/^\/invoices\/(\d+)(?:\/(mark-paid|mark-unpaid|reminded|send))?$/);
+    if (method === "GET" && pathname === "/invoices/new") {
+      const [savedItems, clients] = await Promise.all([listSavedItems(user.id), listClients(user.id)]);
+      const prefillId = Number.parseInt(url.searchParams.get("client_id") || "", 10);
+      const prefillClient = Number.isInteger(prefillId) ? clients.find((c) => c.id === prefillId) || null : null;
+      return applyHeaders(html(renderInvoiceBuilderPage({ user, invoice: null, savedItems, clients, prefillClient })), request);
+    }
+
+    if (method === "POST" && pathname === "/invoices/save") {
+      const body = await readBody(request);
+      try {
+        const inv = await createStandaloneInvoice(user.id, invoicePayloadFromBody(body));
+        trackServerEvent(request, { userId: user.id, eventName: "invoice_created", path: "/invoices/save", label: `#${inv.doc_number}`, metadata: { invoiceId: inv.id, totalCents: inv.total_cents, standalone: true } });
+        return applyHeaders(redirect(`/invoices/${inv.id}?notice=created`), request);
+      } catch (err) {
+        const [savedItems, clients] = await Promise.all([listSavedItems(user.id), listClients(user.id)]);
+        return applyHeaders(
+          html(renderInvoiceBuilderPage({ user, invoice: null, savedItems, clients, error: err.message, submitted: submittedFormValues(body) }), 400),
+          request,
+        );
+      }
+    }
+
+    const invRoute = pathname.match(/^\/invoices\/(\d+)(?:\/(edit|save|delete|mark-paid|mark-unpaid|reminded|send))?$/);
     if (invRoute) {
       const invId = Number(invRoute[1]);
       const sub = invRoute[2];
       if (!sub && method === "GET") {
         const inv = await getInvoiceForOwner(user.id, invId);
         if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
-        return applyHeaders(html(renderInvoicePage({ user, invoice: inv, baseUrl })), request);
+        const invNoticeMap = { created: "Invoice created.", updated: "Invoice updated." };
+        const invNotice = invNoticeMap[url.searchParams.get("notice")] || "";
+        return applyHeaders(html(renderInvoicePage({ user, invoice: inv, baseUrl, notice: invNotice })), request);
+      }
+      if (sub === "edit" && method === "GET") {
+        const inv = await getInvoiceForOwner(user.id, invId);
+        if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        const [savedItems, clients] = await Promise.all([listSavedItems(user.id), listClients(user.id)]);
+        return applyHeaders(html(renderInvoiceBuilderPage({ user, invoice: inv, savedItems, clients })), request);
+      }
+      if (sub === "save" && method === "POST") {
+        const body = await readBody(request);
+        try {
+          const inv = await updateInvoice(user.id, invId, invoicePayloadFromBody(body));
+          if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          return applyHeaders(redirect(`/invoices/${inv.id}?notice=updated`), request);
+        } catch (err) {
+          const inv = await getInvoiceForOwner(user.id, invId);
+          if (!inv) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+          const [savedItems, clients] = await Promise.all([listSavedItems(user.id), listClients(user.id)]);
+          return applyHeaders(
+            html(renderInvoiceBuilderPage({ user, invoice: inv, savedItems, clients, error: err.message, submitted: submittedFormValues(body) }), 400),
+            request,
+          );
+        }
+      }
+      if (sub === "delete" && method === "POST") {
+        const deleted = await deleteInvoice(user.id, invId);
+        if (!deleted) return applyHeaders(html(renderNotFoundPage({ user }), 404), request);
+        return applyHeaders(redirect("/?filter=invoices&notice=invoice_deleted"), request);
       }
       if (sub === "mark-paid" && method === "POST") {
         const inv = await setInvoiceStatus(user.id, invId, "paid");

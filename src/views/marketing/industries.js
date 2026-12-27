@@ -185,7 +185,7 @@ const TRADES = [
     metaDesc: "Quote move-outs, deep cleans, and recurring homes room by room on your phone. Stop scope creep with signed line items and 0%-fee Zelle/Venmo invoices.",
     eyebrow: "05 / Cleaning",
     h1: "Put every room and add-on in writing before move-out day.",
-    lead: "Price bedrooms, baths, oven interiors, and baseboards clearly on your phone. Get signed approval up front and collect by Zelle or Venmo before leaving.",
+    lead: "Price bedrooms, baths, oven interiors, and baseboards clearly on your phone. Get signed approval up front and collect via any payment link or method with a 0% invoice cut.",
     screen: "approval",
     screenAlt: "Customer quote approval screen showing itemized cleaning lines and Approve estimate button",
     jobsEyebrow: "Common cleaning jobs",
@@ -212,7 +212,7 @@ const TRADES = [
     realityHeading: "How small cleaning businesses stop scope creep and late checks.",
     realities: [
       ["Timestamped line items end scope creep", "When inside-fridge cleaning is clearly priced or excluded on the approved link, nobody assumes it was free."],
-      ["Paid before leaving the driveway", "Convert to an invoice in one tap as the final walkthrough finishes. Clients copy your Zelle or Venmo handle on the spot with 0% fee."],
+      ["Paid before leaving the driveway", "Convert to an invoice in one tap as the final walkthrough finishes. Clients pay via any payment link or method you list with a 0% invoice cut."],
       ["Zero app friction for property managers", "Landlords and busy homeowners open one link, tap approve, and save a PDF receipt for their deposit file without creating a login."],
     ],
     limitTitle: "No recurring calendar dispatch or crew timecards.",
@@ -475,7 +475,7 @@ const TRADES = [
         "Homeowners can request a patio or fence add-on directly on the quote page with zero messy text threads."
       ],
       [
-        "Paid by Venmo or Zelle before rolling hose",
+        "Paid via any link or method before rolling hose",
         "Send the invoice link at final walkaround and keep 100% with 0% processing cut."
       ]
     ],
@@ -929,7 +929,7 @@ const TRADES = [
     "name": "Window & Gutter Cleaning",
     "hubLine": "Interior/exterior glass, tracks, screens, gutter flushes, and guard installs priced per pane or foot.",
     "metaTitle": "Quoting software for window and gutter cleaners — KovaQuote",
-    "metaDesc": "Quote window panes, screen washes, and gutter cleanouts on your phone in minutes. Zero customer login and 0%-fee Venmo or Zelle invoices.",
+    "metaDesc": "Quote window panes, screen washes, and gutter cleanouts on your phone in minutes. Zero customer login and 0%-cut direct invoices with any payment link.",
     "eyebrow": "14 / Window & Gutter Cleaning",
     "h1": "Count the panes once. Text the quote from the driveway.",
     "lead": "Save your per-pane window, screen, and gutter-flush rates in Settings. Build a neat quote on site and get paid before leaving.",
@@ -1000,7 +1000,7 @@ const TRADES = [
       ],
       [
         "Keep 100% of every ticket",
-        "Clients copy your Venmo or Zelle handle right from the invoice with 0% processing cut."
+        "Clients pay via any payment link or method right from the invoice with a 0% processing cut."
       ],
       [
         "Easy Friday follow-up",

@@ -22,7 +22,7 @@ const FEATURE_ROWS = [
     num: "03",
     slug: "payments",
     name: "Direct payments",
-    summary: "List Venmo, Zelle, Cash App, PayPal, check, or bank transfer and keep 100% of every job.",
+    summary: "Add any payment option or custom payment link (Venmo, Zelle, Cash App, PayPal, Square, Stripe, QR, check, cash, ACH) and keep 100% of every job.",
     href: "/features/payments",
   },
   {
@@ -327,7 +327,7 @@ function renderInvoicingFeature(base) {
           </div>
           <div class="faq-item">
             <dt class="faq-q">Your direct payment methods attached</dt>
-            <dd class="faq-a">Venmo, Zelle, Cash App, PayPal, check, cash, or bank transfer instructions appear automatically from Settings.</dd>
+            <dd class="faq-a">Any payment option or custom payment link you add in Settings — Venmo, Zelle, Cash App, PayPal, Square, Stripe, QR codes, custom URLs, check, cash, or bank transfer — appears automatically with a 0% invoice cut.</dd>
           </div>
           <div class="faq-item">
             <dt class="faq-q">Unpaid vs paid status at a glance</dt>
@@ -409,7 +409,7 @@ function renderPaymentsFeature(base) {
           <div class="feat-copy">
             <p class="eyebrow">03 / Direct payments</p>
             <h1 id="feat-pay-heading" class="display-h1 feat-title">Keep 100% of every invoice you send.</h1>
-            <p class="lead">Put your Venmo, Zelle, Cash App, PayPal, check, or bank transfer details right on the invoice. KovaQuote takes 0% and never holds your funds.</p>
+            <p class="lead">Put any payment option or custom payment link right on the invoice — Venmo, Zelle, Cash App, PayPal, Square, Stripe, QR code, custom URL, check, cash, or bank transfer. KovaQuote takes 0% and never holds your funds.</p>
             <div class="hero-actions">
               <a class="btn btn-primary" href="/signup">Start a free quote</a>
               <a class="link-underlined" href="/pricing">See plan pricing</a>
@@ -499,7 +499,7 @@ function renderPaymentsFeature(base) {
 
   return marketingShell({
     title: "0% direct payments on service invoices — KovaQuote",
-    description: "Keep 100% of every invoice with Venmo, Zelle, Cash App, PayPal, check, or bank transfer instructions. KovaQuote takes 0% and never holds funds.",
+    description: "Keep 100% of every invoice with any payment option or custom payment link (Venmo, Zelle, Cash App, PayPal, Square, Stripe, QR, check, cash, or bank transfer). KovaQuote takes 0% and never holds funds.",
     canonicalPath: "/features/payments",
     currentPath: "/features/payments",
     bodyHtml,

@@ -163,14 +163,18 @@
         price: row.querySelector("[data-field='price']").value,
       }));
       return {
+        client_id: form.client_id ? form.client_id.value : "",
         customer_name: form.customer_name.value,
         customer_contact: form.customer_contact.value,
         customer_email: form.customer_email ? form.customer_email.value : "",
         job_site: form.job_site ? form.job_site.value : "",
         job_title: form.job_title.value,
         not_included: form.not_included.value,
+        notes: form.notes ? form.notes.value : "",
+        payment_instructions: form.payment_instructions ? form.payment_instructions.value : "",
         valid_until: form.valid_until.value || form.valid_until.getAttribute("data-legacy-valid-until") || "",
         tax_percent: form.tax_percent.value,
+        discount: form.discount ? form.discount.value : "",
         deposit: form.deposit ? form.deposit.value : "",
         items,
       };
@@ -181,7 +185,10 @@
       row.className = "line-row";
       row.setAttribute("data-line", "");
       row.innerHTML =
+        '<div class="line-desc-row">' +
         '<input type="text" name="item_description" data-field="description" maxlength="200" placeholder="Work or material">' +
+        '<button type="button" class="line-remove-btn" data-remove-line aria-label="Remove line">&times;</button>' +
+        '</div>' +
         '<div class="qty-unit-price">' +
         '<input type="text" name="item_qty" data-field="qty" inputmode="decimal" value="1">' +
         '<input type="text" name="item_unit" data-field="unit" maxlength="24" placeholder="hr, sq ft, each">' +
@@ -1251,6 +1258,124 @@
         }
       });
     }
+  }
+
+
+  // Global remove-line handler for quote & invoice builders
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-remove-line]");
+    if (!btn) return;
+    const row = btn.closest("[data-line]");
+    const container = row && row.parentElement;
+    if (!row || !container) return;
+    const allRows = container.querySelectorAll("[data-line]");
+    if (allRows.length > 1) {
+      row.remove();
+    } else {
+      row.querySelectorAll("input").forEach((inp) => {
+        inp.value = inp.getAttribute("data-field") === "qty" ? "1" : "";
+      });
+    }
+    const parentForm = container.closest("form");
+    if (parentForm) parentForm.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  // Client picker auto-fill in quote & invoice builders
+  document.querySelectorAll("[data-client-picker]").forEach((sel) => {
+    sel.addEventListener("change", () => {
+      const opt = sel.options[sel.selectedIndex];
+      if (!opt || !opt.value) return;
+      const parentForm = sel.closest("form");
+      if (!parentForm) return;
+      const setField = (name, val) => {
+        const el = parentForm.querySelector(`[name="${name}"]`);
+        if (el && val !== undefined) el.value = val;
+      };
+      setField("customer_name", opt.getAttribute("data-name") || "");
+      setField("customer_contact", opt.getAttribute("data-phone") || "");
+      setField("customer_email", opt.getAttribute("data-email") || "");
+      setField("job_site", opt.getAttribute("data-address") || "");
+      parentForm.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  });
+
+  // Delete confirmation dialog
+  document.addEventListener("submit", (ev) => {
+    const targetForm = ev.target.closest("form[data-confirm-delete]");
+    if (!targetForm) return;
+    const msg = targetForm.getAttribute("data-confirm-delete") || "Are you sure you want to delete this?";
+    if (!window.confirm(msg)) {
+      ev.preventDefault();
+    }
+  });
+
+  // Standalone & edit invoice builder line items + live total
+  const invForm = document.querySelector("[data-doc-calc-form]");
+  if (invForm) {
+    const invLines = invForm.querySelector("[data-lines]");
+    const invTotalEl = document.getElementById("live-total-display");
+    function parseNum(v) {
+      const n = Number.parseFloat(String(v || "").replace(/[$,%\s,]/g, ""));
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    }
+    function recalcInv() {
+      if (!invTotalEl) return;
+      let sub = 0;
+      invForm.querySelectorAll("[data-line]").forEach((row) => {
+        const q = parseNum(row.querySelector("[data-field='qty']")?.value || "1") || 1;
+        const p = parseNum(row.querySelector("[data-field='price']")?.value || "0");
+        sub += Math.round(q * Math.round(p * 100));
+      });
+      const disc = Math.min(sub, Math.round(parseNum(invForm.querySelector("[name='discount']")?.value) * 100));
+      const taxable = sub - disc;
+      const taxPct = parseNum(invForm.querySelector("[name='tax_percent']")?.value);
+      const tax = Math.round((taxable * taxPct) / 100);
+      const total = taxable + tax;
+      invTotalEl.textContent = "$" + (total / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function addInvLine(data = {}) {
+      const row = document.createElement("div");
+      row.className = "line-row";
+      row.setAttribute("data-line", "");
+      row.innerHTML =
+        '<div class="line-desc-row">' +
+        '<input type="text" name="item_description" data-field="description" maxlength="200" placeholder="Work or material">' +
+        '<button type="button" class="line-remove-btn" data-remove-line aria-label="Remove line">&times;</button>' +
+        '</div>' +
+        '<div class="qty-unit-price">' +
+        '<input type="text" name="item_qty" data-field="qty" inputmode="decimal" value="1">' +
+        '<input type="text" name="item_unit" data-field="unit" maxlength="24" placeholder="hr, sq ft, each">' +
+        '<input type="text" name="item_price" data-field="price" inputmode="decimal" placeholder="0.00">' +
+        "</div>";
+      if (data.description) row.querySelector("[data-field='description']").value = data.description;
+      if (data.unit) row.querySelector("[data-field='unit']").value = data.unit;
+      if (data.price) row.querySelector("[data-field='price']").value = data.price;
+      invLines.appendChild(row);
+      recalcInv();
+    }
+    invForm.querySelector("[data-add-line]")?.addEventListener("click", () => addInvLine());
+    invForm.querySelectorAll(".saved-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const empty = [...invForm.querySelectorAll("[data-line]")].find((row) => {
+          return !row.querySelector("[data-field='description']").value && !row.querySelector("[data-field='price']").value;
+        });
+        const data = {
+          description: chip.getAttribute("data-desc") || "",
+          unit: chip.getAttribute("data-unit") || "",
+          price: chip.getAttribute("data-price") || "",
+        };
+        if (empty) {
+          empty.querySelector("[data-field='description']").value = data.description;
+          empty.querySelector("[data-field='unit']").value = data.unit;
+          empty.querySelector("[data-field='price']").value = data.price;
+          recalcInv();
+        } else {
+          addInvLine(data);
+        }
+      });
+    });
+    invForm.addEventListener("input", recalcInv);
+    recalcInv();
   }
 
 })();

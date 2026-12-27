@@ -17,7 +17,7 @@ const CASE_STUDIES = {
     workflow: [
       ["01", "Price in the basement", "Saved parts and labor rates let the tech build a water-heater or valve quote in four minutes before leaving."],
       ["02", "Signed before cutting pipe", "Homeowner taps Approve estimate from one text link with no login, locking a timestamped scope."],
-      ["03", "Direct check or Zelle payout", "One tap converts the approved bid to an invoice with 0% processing cut."],
+      ["03", "Direct payout via any method", "One tap converts the approved bid to an invoice with any payment link or method and a 0% processing cut."],
     ],
   },
   "exterior-crew": {
@@ -323,7 +323,7 @@ const COMPARISONS = {
       ["Permanent free tier", "5 estimates / month ($0)", "None (14-day trial only)"],
       ["Monthly price (1 user)", "$19 / month Unlimited", "$49 / month (Core monthly)"],
       ["Yearly price", "$149 / year ($12.42/mo)", "$29 / month billed annually ($348/yr)"],
-      ["Invoice payment cut", "0% (direct Venmo, Zelle, check, ACH)", "2.9% + 30c standard card processing"],
+      ["Invoice payment cut", "0% (any payment link or method)", "2.9% + 30c standard card processing"],
       ["Customer approval login", "No login required", "Client Hub link / portal"],
       ["Scheduling and GPS dispatch", "Not included (keep your calendar)", "Included on higher plans"],
       ["CSV data export", "Included on Free and Unlimited", "Included"],
@@ -356,7 +356,7 @@ const COMPARISONS = {
       ["Entry paid plan", "Unlimited at $19 / month", "Starter at $10 / mo (capped at 5 docs)"],
       ["Pro / Unlimited monthly", "$19 / month", "$17 / mo Pro, $32 / mo Elite"],
       ["Yearly Unlimited", "$149 / year ($12.42/mo)", "Higher on Elite tier"],
-      ["Invoice payment cut", "0% (direct Venmo, Zelle, check, ACH)", "Optional card processing fees apply"],
+      ["Invoice payment cut", "0% (any payment link or method)", "Optional card processing fees apply"],
       ["Customer approval login", "No login required", "Link approval"],
       ["Full CSV export", "Included on Free and Unlimited", "Varies by tier"],
     ],

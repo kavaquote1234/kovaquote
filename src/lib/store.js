@@ -27,6 +27,7 @@ import { sql, withTransaction } from "./db.js";
 import {
   computeDocumentTotals,
   parseDepositToCents,
+  parseDiscountToCents,
   parseMoneyToCents,
   parseQtyToThousandths,
   parseTaxPercentToBps,
@@ -86,7 +87,7 @@ function safeJsonObject(value, fallback = null) {
 }
 
 const USER_COLUMNS =
-  "id, email, business_name, business_phone, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, payment_methods, esignature_default, next_doc_number, plan, timezone, timezone_confirmed, stripe_customer_id, stripe_subscription_id, utm_source, utm_medium, utm_campaign, referrer_host, created_at";
+  "id, email, business_name, business_phone, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, payment_methods, esignature_default, onboarding_dismissed, next_doc_number, plan, timezone, timezone_confirmed, stripe_customer_id, stripe_subscription_id, utm_source, utm_medium, utm_campaign, referrer_host, created_at";
 
 function publicUser(row) {
   if (!row) return null;
@@ -104,6 +105,7 @@ function publicUser(row) {
     pay_links: parsePaymentMethods({ links: safeJsonArray(row.pay_links) }).links,
     payment_methods: safeParseCustomPaymentMethods(row.payment_methods),
     esignature_default: row.esignature_default === undefined || row.esignature_default === null ? true : asBool(row.esignature_default),
+    onboarding_dismissed: asBool(row.onboarding_dismissed),
     next_doc_number: asInt(row.next_doc_number),
     plan: row.plan || "free",
     timezone: row.timezone || "",
@@ -125,6 +127,10 @@ function mapEstimate(row) {
     id: asInt(row.id),
     owner_id: row.owner_id == null ? undefined : asInt(row.owner_id),
     doc_number: asInt(row.doc_number),
+    client_id: row.client_id == null ? null : asInt(row.client_id),
+    discount_cents: row.discount_cents == null ? 0 : asInt(row.discount_cents),
+    notes: row.notes || "",
+    payment_instructions: row.payment_instructions || "",
     subtotal_cents: asInt(row.subtotal_cents),
     tax_rate_bps: asInt(row.tax_rate_bps),
     tax_cents: asInt(row.tax_cents),
@@ -153,6 +159,9 @@ function mapInvoice(row) {
     estimate_id: row.estimate_id == null ? null : asInt(row.estimate_id),
     doc_number: asInt(row.doc_number),
     source_estimate_number: row.source_estimate_number == null ? null : asInt(row.source_estimate_number),
+    client_id: row.client_id == null ? null : asInt(row.client_id),
+    discount_cents: row.discount_cents == null ? 0 : asInt(row.discount_cents),
+    notes: row.notes || "",
     subtotal_cents: asInt(row.subtotal_cents),
     tax_rate_bps: asInt(row.tax_rate_bps),
     tax_cents: asInt(row.tax_cents),
@@ -183,8 +192,11 @@ function snapshotFromEstimate(est) {
   return {
     customer_name: est.customer_name || "",
     job_title: est.job_title || "",
-    // Only present when set, so approvals recorded before job sites existed still match.
+    // Only present when set, so approvals recorded before these fields existed still match.
     ...(est.job_site ? { job_site: est.job_site } : {}),
+    ...(est.discount_cents ? { discount_cents: est.discount_cents } : {}),
+    ...(est.notes ? { notes: est.notes } : {}),
+    ...(est.payment_instructions ? { payment_instructions: est.payment_instructions } : {}),
     not_included: est.not_included || "",
     valid_until: est.valid_until || "",
     deposit_cents: est.deposit_cents ?? null,
@@ -611,7 +623,7 @@ export async function getUserBySessionToken(token) {
   if (!token) return null;
   const tokenHash = hashSessionToken(token);
   const rows = await sql(
-    `SELECT u.id, u.email, u.business_name, u.business_phone, u.message_settings, u.payment_instructions, u.pay_venmo, u.pay_cashapp, u.pay_paypal, u.pay_zelle, u.pay_links, u.payment_methods, u.esignature_default, u.next_doc_number, u.plan, u.timezone, u.timezone_confirmed, u.stripe_customer_id, u.stripe_subscription_id, u.utm_source, u.utm_medium, u.utm_campaign, u.referrer_host, u.created_at, s.expires_at
+    `SELECT u.id, u.email, u.business_name, u.business_phone, u.message_settings, u.payment_instructions, u.pay_venmo, u.pay_cashapp, u.pay_paypal, u.pay_zelle, u.pay_links, u.payment_methods, u.esignature_default, u.onboarding_dismissed, u.next_doc_number, u.plan, u.timezone, u.timezone_confirmed, u.stripe_customer_id, u.stripe_subscription_id, u.utm_source, u.utm_medium, u.utm_campaign, u.referrer_host, u.created_at, s.expires_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1`,
@@ -661,9 +673,214 @@ export async function createSavedItem(ownerId, { description, unit, price }) {
   };
 }
 
+export async function getSavedItemForOwner(ownerId, itemId) {
+  const rows = await sql(
+    "SELECT id, description, unit, unit_price_cents FROM saved_items WHERE id = $1 AND owner_id = $2",
+    [itemId, ownerId],
+  );
+  if (!rows[0]) return null;
+  return {
+    id: asInt(rows[0].id),
+    description: rows[0].description,
+    unit: rows[0].unit,
+    unit_price_cents: asInt(rows[0].unit_price_cents),
+  };
+}
+
+export async function updateSavedItem(ownerId, itemId, { description, unit, price }) {
+  const desc = cleanText(description, 160);
+  if (!desc) throw new Error("Item description is required.");
+  const cleanUnit = cleanText(unit, 24);
+  const priceCents = parseMoneyToCents(price);
+  const rows = await sql(
+    "UPDATE saved_items SET description = $1, unit = $2, unit_price_cents = $3 WHERE id = $4 AND owner_id = $5 RETURNING id, description, unit, unit_price_cents",
+    [desc, cleanUnit, priceCents, itemId, ownerId],
+  );
+  if (!rows[0]) return null;
+  return {
+    id: asInt(rows[0].id),
+    description: rows[0].description,
+    unit: rows[0].unit,
+    unit_price_cents: asInt(rows[0].unit_price_cents),
+  };
+}
+
 export async function deleteSavedItem(ownerId, itemId) {
   const rows = await sql("DELETE FROM saved_items WHERE id = $1 AND owner_id = $2 RETURNING id", [itemId, ownerId]);
   return rows.length > 0;
+}
+
+function mapClient(row) {
+  if (!row) return null;
+  return {
+    id: asInt(row.id),
+    owner_id: asInt(row.owner_id),
+    name: row.name || "",
+    phone: row.phone || "",
+    email: row.email || "",
+    address: row.address || "",
+    notes: row.notes || "",
+    estimate_count: row.estimate_count == null ? 0 : asInt(row.estimate_count),
+    invoice_count: row.invoice_count == null ? 0 : asInt(row.invoice_count),
+    created_at: asIso(row.created_at),
+    updated_at: asIso(row.updated_at),
+  };
+}
+
+export async function listClients(ownerId) {
+  const rows = await sql(
+    `SELECT c.*,
+            (SELECT COUNT(*)::int FROM estimates e WHERE e.owner_id = c.owner_id AND e.client_id = c.id) AS estimate_count,
+            (SELECT COUNT(*)::int FROM invoices i WHERE i.owner_id = c.owner_id AND i.client_id = c.id) AS invoice_count
+     FROM clients c
+     WHERE c.owner_id = $1
+     ORDER BY LOWER(c.name) ASC, c.id DESC`,
+    [ownerId],
+  );
+  return rows.map(mapClient);
+}
+
+export async function getClientForOwner(ownerId, clientId) {
+  const rows = await sql(
+    `SELECT c.*,
+            (SELECT COUNT(*)::int FROM estimates e WHERE e.owner_id = c.owner_id AND e.client_id = c.id) AS estimate_count,
+            (SELECT COUNT(*)::int FROM invoices i WHERE i.owner_id = c.owner_id AND i.client_id = c.id) AS invoice_count
+     FROM clients c
+     WHERE c.id = $1 AND c.owner_id = $2`,
+    [clientId, ownerId],
+  );
+  return mapClient(rows[0]);
+}
+
+export async function createClient(ownerId, { name, phone, email, address, notes } = {}) {
+  const cleanName = cleanText(name, 120);
+  if (!cleanName) throw new Error("Client name is required.");
+  const rows = await sql(
+    `INSERT INTO clients (owner_id, name, phone, email, address, notes)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING *`,
+    [
+      ownerId,
+      cleanName,
+      cleanText(phone, 120),
+      cleanText(email, 200),
+      cleanText(address, 240),
+      cleanText(notes, 1000),
+    ],
+  );
+  return mapClient(rows[0]);
+}
+
+export async function updateClient(ownerId, clientId, { name, phone, email, address, notes } = {}) {
+  const cleanName = cleanText(name, 120);
+  if (!cleanName) throw new Error("Client name is required.");
+  const rows = await sql(
+    `UPDATE clients
+     SET name = $1, phone = $2, email = $3, address = $4, notes = $5, updated_at = NOW()
+     WHERE id = $6 AND owner_id = $7
+     RETURNING *`,
+    [
+      cleanName,
+      cleanText(phone, 120),
+      cleanText(email, 200),
+      cleanText(address, 240),
+      cleanText(notes, 1000),
+      clientId,
+      ownerId,
+    ],
+  );
+  return mapClient(rows[0]);
+}
+
+export async function deleteClient(ownerId, clientId) {
+  const rows = await sql("DELETE FROM clients WHERE id = $1 AND owner_id = $2 RETURNING id", [clientId, ownerId]);
+  return rows.length > 0;
+}
+
+export async function setOnboardingDismissed(userId, dismissed) {
+  await sql("UPDATE users SET onboarding_dismissed = $1 WHERE id = $2", [Boolean(dismissed), userId]);
+  return getUserById(userId);
+}
+
+export async function getOnboardingState(ownerId, user) {
+  const [savedRows, estRows, invRows] = await Promise.all([
+    sql("SELECT COUNT(*)::int AS c FROM saved_items WHERE owner_id = $1", [ownerId]),
+    sql("SELECT id, status FROM estimates WHERE owner_id = $1 ORDER BY updated_at DESC, id DESC", [ownerId]),
+    sql("SELECT id, status, paid_at FROM invoices WHERE owner_id = $1 ORDER BY updated_at DESC, id DESC", [ownerId]),
+  ]);
+  const savedCount = asInt(savedRows[0]?.c || 0);
+  const hasCustomMethods = Array.isArray(user?.payment_methods) && user.payment_methods.some((m) => m.enabled !== false);
+  const hasLegacyMethods = Boolean(
+    user?.pay_venmo || user?.pay_cashapp || user?.pay_paypal || user?.pay_zelle || (user?.pay_links && user.pay_links.length > 0),
+  );
+  const hasCustomInstructions =
+    Boolean(user?.payment_instructions) && user.payment_instructions.trim() !== "Check, cash, or bank transfer.";
+  const step1Done = Boolean(user?.business_name?.trim()) && (hasCustomMethods || hasLegacyMethods || hasCustomInstructions);
+  const step2Done = savedCount > 0;
+  const step3Done = estRows.length > 0;
+  const step4Done = estRows.some((e) => e.status !== "draft");
+  const step5Done = invRows.length > 0;
+
+  const latestDraft = estRows.find((e) => e.status === "draft") || estRows[0] || null;
+  const latestAccepted = estRows.find((e) => e.status === "accepted") || null;
+  const latestUnpaid = invRows.find((i) => !(i.status === "paid" && i.paid_at)) || null;
+
+  const steps = [
+    {
+      num: 1,
+      key: "profile",
+      title: "Set up business profile & payment options",
+      why: "Add your business name and any payment link or method (Venmo, Zelle, Cash App, PayPal, Square, Stripe, QR, check, cash, or custom URL) — 0% invoice cut.",
+      done: step1Done,
+      href: "/settings#payment-methods",
+      cta: step1Done ? "Edit payment options" : "Set up payments",
+    },
+    {
+      num: 2,
+      key: "services",
+      title: "Add saved services & standard rates",
+      why: "Store your common jobs and unit rates once so creating quotes takes seconds.",
+      done: step2Done,
+      href: "/services",
+      cta: step2Done ? "Manage services" : "Add first service",
+    },
+    {
+      num: 3,
+      key: "quote",
+      title: "Create & preview your first quote",
+      why: "Pick a client, add line items, optional discount or tax, and preview the exact customer page.",
+      done: step3Done,
+      href: "/estimates/new",
+      cta: step3Done ? "New quote" : "Create first quote",
+    },
+    {
+      num: 4,
+      key: "send",
+      title: "Send the client link for no-app e-sign",
+      why: "Text, email, or copy the link. Your client reviews and approves right in their browser — no account needed.",
+      done: step4Done,
+      href: latestDraft ? `/estimates/${latestDraft.id}` : "/estimates/new",
+      cta: step4Done ? "View sent quotes" : latestDraft ? "Open quote & send" : "Create quote first",
+    },
+    {
+      num: 5,
+      key: "invoice",
+      title: "Convert approved quote to invoice & mark paid",
+      why: "Turn an approved quote into an invoice in one tap (or create a standalone invoice anytime), then mark it paid.",
+      done: step5Done,
+      href: latestAccepted ? `/estimates/${latestAccepted.id}` : latestUnpaid ? `/invoices/${latestUnpaid.id}` : "/invoices/new",
+      cta: step5Done ? "View invoices" : latestAccepted ? "Convert approved quote" : "New standalone invoice",
+    },
+  ];
+
+  const completedCount = steps.filter((s) => s.done).length;
+  return {
+    steps,
+    completedCount,
+    totalSteps: steps.length,
+    allDone: completedCount === steps.length,
+    dismissed: Boolean(user?.onboarding_dismissed),
+  };
 }
 
 function parseLineItemsInput(rawItems) {
@@ -799,6 +1016,14 @@ export function normalizeSendChannel(value) {
   return SEND_CHANNELS.includes(raw) ? raw : "";
 }
 
+async function resolveClientId(ownerId, rawClientId, query = sql) {
+  if (rawClientId === undefined || rawClientId === null || rawClientId === "") return null;
+  const parsed = Number.parseInt(String(rawClientId), 10);
+  if (!Number.isInteger(parsed) || parsed <= 0) return null;
+  const rows = await query("SELECT id FROM clients WHERE id = $1 AND owner_id = $2", [parsed, ownerId]);
+  return rows[0] ? asInt(rows[0].id) : null;
+}
+
 export async function createEstimate(user, payload = {}) {
   const customerName = cleanText(payload.customer_name, 120);
   const customerContact = cleanText(phoneInput(payload) ?? "", 120);
@@ -806,13 +1031,16 @@ export async function createEstimate(user, payload = {}) {
   const jobSite = cleanText(payload.job_site, 240);
   const jobTitle = cleanText(payload.job_title, 160);
   const notIncluded = cleanText(payload.not_included, 500);
+  const notes = cleanText(payload.notes, 1000);
+  const paymentInstructions = cleanText(payload.payment_instructions, 500);
   const validUntil = cleanText(payload.valid_until, 40);
   const taxRateBps = parseTaxPercentToBps(payload.tax_percent ?? 0);
+  const discountCents = parseDiscountToCents(payload.discount ?? 0);
   const parsedItems = parseLineItemsInput(payload.items || []);
   if (parsedItems.length === 0) {
     throw new Error("Add at least one line item before saving.");
   }
-  const totals = computeDocumentTotals(parsedItems, taxRateBps);
+  const totals = computeDocumentTotals(parsedItems, taxRateBps, discountCents);
   const depositCents = asDepositCents(payload.deposit, totals.total_cents);
 
   return withTransaction(async (tx) => {
@@ -849,13 +1077,15 @@ export async function createEstimate(user, payload = {}) {
       payload.esignature_enabled !== undefined
         ? parseBoolFlag(payload.esignature_enabled, true)
         : user.esignature_default !== false;
+    const clientId = await resolveClientId(user.id, payload.client_id, tx.sql);
     const inserted = await tx.sql(
       `INSERT INTO estimates (
         owner_id, doc_number, share_token, customer_name, customer_contact,
         job_title, not_included, valid_until, status,
         subtotal_cents, tax_rate_bps, tax_cents, total_cents, deposit_cents,
-        customer_email, job_site, revision, esignature_enabled, pending_diff_json
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'draft',$9,$10,$11,$12,$13,$14,$15,1,$16,'')
+        customer_email, job_site, revision, esignature_enabled, pending_diff_json,
+        client_id, discount_cents, notes, payment_instructions
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'draft',$9,$10,$11,$12,$13,$14,$15,1,$16,'',$17,$18,$19,$20)
       RETURNING id`,
       [
         user.id,
@@ -874,6 +1104,10 @@ export async function createEstimate(user, payload = {}) {
         customerEmail,
         jobSite,
         esignatureEnabled,
+        clientId,
+        totals.discount_cents,
+        notes,
+        paymentInstructions,
       ],
     );
     const estimateId = asInt(inserted[0].id);
@@ -911,9 +1145,21 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
     const jobTitle = payload.job_title !== undefined ? cleanText(payload.job_title, 160) : existing.job_title;
     const notIncluded =
       payload.not_included !== undefined ? cleanText(payload.not_included, 500) : existing.not_included;
+    const notes =
+      payload.notes !== undefined ? cleanText(payload.notes, 1000) : existing.notes || "";
+    const paymentInstructions =
+      payload.payment_instructions !== undefined
+        ? cleanText(payload.payment_instructions, 500)
+        : existing.payment_instructions || "";
+    const clientId =
+      payload.client_id !== undefined
+        ? await resolveClientId(ownerId, payload.client_id, tx.sql)
+        : existing.client_id;
     const validUntil = payload.valid_until !== undefined ? cleanText(payload.valid_until, 40) : existing.valid_until;
     const taxRateBps =
       payload.tax_percent !== undefined ? parseTaxPercentToBps(payload.tax_percent) : existing.tax_rate_bps;
+    const discountCents =
+      payload.discount !== undefined ? parseDiscountToCents(payload.discount) : existing.discount_cents || 0;
 
     const itemsToUse =
       payload.items !== undefined
@@ -925,7 +1171,7 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
             unit_price_cents: it.unit_price_cents,
           }));
     if (itemsToUse.length === 0) throw new Error("Add at least one line item before saving.");
-    const totals = computeDocumentTotals(itemsToUse, taxRateBps);
+    const totals = computeDocumentTotals(itemsToUse, taxRateBps, discountCents);
     const depositCents =
       payload.deposit !== undefined ? asDepositCents(payload.deposit, totals.total_cents) : existing.deposit_cents;
     if (depositCents != null && depositCents > totals.total_cents) {
@@ -938,6 +1184,9 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
       jobSite !== (existing.job_site || "") ||
       jobTitle !== existing.job_title ||
       notIncluded !== existing.not_included ||
+      notes !== (existing.notes || "") ||
+      paymentInstructions !== (existing.payment_instructions || "") ||
+      totals.discount_cents !== (existing.discount_cents || 0) ||
       validUntil !== existing.valid_until ||
       taxRateBps !== existing.tax_rate_bps ||
       totals.total_cents !== existing.total_cents ||
@@ -972,6 +1221,9 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
       job_site: jobSite,
       job_title: jobTitle,
       not_included: notIncluded,
+      notes,
+      payment_instructions: paymentInstructions,
+      discount_cents: totals.discount_cents,
       valid_until: validUntil,
       subtotal_cents: totals.subtotal_cents,
       tax_rate_bps: totals.tax_rate_bps,
@@ -1018,6 +1270,7 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
            declined_at = CASE WHEN $11 = 'draft' THEN NULL ELSE declined_at END,
            customer_email = $17, job_site = $18,
            revision = $19, esignature_enabled = $20, pending_diff_json = $21,
+           client_id = $22, discount_cents = $23, notes = $24, payment_instructions = $25,
            updated_at = NOW()
        WHERE id = $15 AND owner_id = $16`,
       [
@@ -1042,6 +1295,10 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
         nextRevision,
         esignatureEnabled,
         pendingDiffJson,
+        clientId,
+        totals.discount_cents,
+        notes,
+        paymentInstructions,
       ],
     );
 
@@ -1062,6 +1319,33 @@ export async function updateEstimate(ownerId, estimateId, payload = {}) {
 
   if (!savedId) return null;
   return getEstimateForOwner(ownerId, savedId);
+}
+
+export async function duplicateEstimate(user, estimateId) {
+  const source = await getEstimateForOwner(user.id, estimateId);
+  if (!source) return null;
+  return createEstimate(user, {
+    client_id: source.client_id,
+    customer_name: source.customer_name,
+    customer_contact: source.customer_contact,
+    customer_email: source.customer_email,
+    job_site: source.job_site,
+    job_title: source.job_title ? `${source.job_title} (Copy)`.slice(0, 160) : "",
+    not_included: source.not_included,
+    notes: source.notes,
+    payment_instructions: source.payment_instructions,
+    valid_until: source.valid_until,
+    tax_percent: source.tax_rate_bps ? String(source.tax_rate_bps / 100) : "0",
+    discount: source.discount_cents ? (source.discount_cents / 100).toFixed(2) : "",
+    deposit: source.deposit_cents ? (source.deposit_cents / 100).toFixed(2) : "",
+    esignature_enabled: source.esignature_enabled,
+    items: (source.items || []).map((it) => ({
+      description: it.description,
+      qty: String(it.qty_thousandths / 1000),
+      unit: it.unit || "",
+      price: (it.unit_price_cents / 100).toFixed(2),
+    })),
+  });
 }
 
 export async function markEstimateSent(ownerId, estimateId, channel = "") {
@@ -1086,8 +1370,8 @@ export async function getPublicEstimateByToken(token) {
   if (!token || typeof token !== "string") return null;
   const rows = await sql(
     `SELECT e.id, e.doc_number, e.share_token, e.customer_name, e.job_title, e.job_site,
-            e.not_included, e.valid_until, e.status,
-            e.subtotal_cents, e.tax_rate_bps, e.tax_cents, e.total_cents, e.deposit_cents,
+            e.not_included, e.notes, e.payment_instructions, e.valid_until, e.status,
+            e.subtotal_cents, e.discount_cents, e.tax_rate_bps, e.tax_cents, e.total_cents, e.deposit_cents,
             e.changed_after_approval, e.revision, e.esignature_enabled, e.pending_diff_json,
             e.decline_note, e.declined_at,
             e.sent_at, e.approved_at, e.approved_by_name, e.change_request_note, e.change_requested_at,
@@ -1322,8 +1606,8 @@ export async function declineEstimateByToken(token, note = "") {
   return getPublicEstimateByToken(token);
 }
 
-async function getInvoiceItems(invoiceId) {
-  const rows = await sql(
+async function getInvoiceItems(invoiceId, query = sql) {
+  const rows = await query(
     "SELECT id, sort_order, description, qty_thousandths, unit, unit_price_cents, line_total_cents FROM invoice_items WHERE invoice_id = $1 ORDER BY sort_order ASC, id ASC",
     [invoiceId],
   );
@@ -1400,8 +1684,8 @@ export async function convertEstimateToInvoice(ownerId, estimateId) {
         owner_id, estimate_id, doc_number, share_token,
         customer_name, customer_contact, job_title, payment_instructions, payment_methods_json,
         status, subtotal_cents, tax_rate_bps, tax_cents, total_cents, deposit_cents,
-        job_site, customer_email
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'unpaid',$10,$11,$12,$13,$14,$15,$16)
+        job_site, customer_email, client_id, discount_cents, notes
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'unpaid',$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
       RETURNING id`,
       [
         ownerId,
@@ -1411,7 +1695,7 @@ export async function convertEstimateToInvoice(ownerId, estimateId) {
         est.customer_name,
         est.customer_contact,
         est.job_title,
-        user.payment_instructions,
+        est.payment_instructions || user.payment_instructions,
         JSON.stringify(paymentMethodsFromUser(user)),
         est.subtotal_cents,
         est.tax_rate_bps,
@@ -1420,6 +1704,9 @@ export async function convertEstimateToInvoice(ownerId, estimateId) {
         est.deposit_cents,
         est.job_site || "",
         est.customer_email || "",
+        est.client_id || null,
+        est.discount_cents || 0,
+        est.notes || "",
       ],
     );
     const id = asInt(inserted[0].id);
@@ -1443,6 +1730,239 @@ export async function convertEstimateToInvoice(ownerId, estimateId) {
     throw new Error("This estimate changed after approval. Ask the customer to approve the updated version before invoicing.");
   }
   return getInvoiceForOwner(ownerId, outcome.invoiceId);
+}
+
+function buildInvoicePaymentMethods(user, payload, existingMethods = null) {
+  const base = existingMethods ? parsePaymentMethods(existingMethods) : paymentMethodsFromUser(user);
+  if (payload.payment_link !== undefined) {
+    const rawLink = cleanText(payload.payment_link, 500);
+    const items = Array.isArray(base.items) ? base.items.filter((m) => m.id !== "invoice_custom_link") : [];
+    if (rawLink) {
+      const normalized = normalizeCustomPaymentMethods([
+        {
+          id: "invoice_custom_link",
+          type: "custom",
+          label: cleanText(payload.payment_link_label, 80) || "Pay online",
+          url: rawLink,
+          qr_enabled: true,
+          enabled: true,
+        },
+      ]);
+      if (normalized[0]) items.unshift(normalized[0]);
+    }
+    return { ...base, items };
+  }
+  return base;
+}
+
+export async function createStandaloneInvoice(ownerId, payload = {}) {
+  const customerName = cleanText(payload.customer_name, 120);
+  if (!customerName) throw new Error("Customer name is required.");
+  const customerContact = cleanText(phoneInput(payload) ?? "", 120);
+  const customerEmail = cleanText(payload.customer_email, 200);
+  const jobSite = cleanText(payload.job_site, 240);
+  const jobTitle = cleanText(payload.job_title, 160);
+  const dueLabel = cleanText(payload.due_label, 120) || "Due upon completion";
+  const notes = cleanText(payload.notes, 1000);
+  const taxRateBps = parseTaxPercentToBps(payload.tax_percent ?? 0);
+  const discountCents = parseDiscountToCents(payload.discount ?? 0);
+  const parsedItems = parseLineItemsInput(payload.items || []);
+  if (parsedItems.length === 0) throw new Error("Add at least one line item before saving.");
+  const totals = computeDocumentTotals(parsedItems, taxRateBps, discountCents);
+  const depositCents = asDepositCents(payload.deposit, totals.total_cents);
+  const status = payload.status === "paid" ? "paid" : "unpaid";
+
+  const invoiceId = await withTransaction(async (tx) => {
+    const userRows = await tx.sql(`SELECT ${USER_COLUMNS} FROM users WHERE id = $1 FOR UPDATE`, [ownerId]);
+    const user = publicUser(userRows[0]);
+    if (!user) throw new Error("Account not found.");
+    const docNumber = user.next_doc_number;
+    await tx.sql("UPDATE users SET next_doc_number = next_doc_number + 1 WHERE id = $1", [ownerId]);
+    const clientId = await resolveClientId(ownerId, payload.client_id, tx.sql);
+    const paymentInstructions =
+      cleanPaymentInstructions(payload.payment_instructions) || user.payment_instructions;
+    const paymentMethods = buildInvoicePaymentMethods(user, payload, null);
+    const shareToken = generateShareToken();
+
+    const inserted = await tx.sql(
+      `INSERT INTO invoices (
+        owner_id, estimate_id, doc_number, share_token,
+        customer_name, customer_contact, job_title, payment_instructions, payment_methods_json,
+        due_label, status, paid_at,
+        subtotal_cents, discount_cents, tax_rate_bps, tax_cents, total_cents, deposit_cents,
+        job_site, customer_email, client_id, notes
+      ) VALUES ($1,NULL,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+      RETURNING id`,
+      [
+        ownerId,
+        docNumber,
+        shareToken,
+        customerName,
+        customerContact,
+        jobTitle,
+        paymentInstructions,
+        JSON.stringify(paymentMethods),
+        dueLabel,
+        status,
+        status === "paid" ? nowIso() : null,
+        totals.subtotal_cents,
+        totals.discount_cents,
+        totals.tax_rate_bps,
+        totals.tax_cents,
+        totals.total_cents,
+        depositCents,
+        jobSite,
+        customerEmail,
+        clientId,
+        notes,
+      ],
+    );
+    const id = asInt(inserted[0].id);
+    for (let idx = 0; idx < totals.items.length; idx++) {
+      const item = totals.items[idx];
+      await tx.sql(
+        `INSERT INTO invoice_items (invoice_id, sort_order, description, qty_thousandths, unit, unit_price_cents, line_total_cents)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [id, idx, item.description, item.qty_thousandths, item.unit, item.unit_price_cents, item.line_total_cents],
+      );
+    }
+    return id;
+  });
+
+  return getInvoiceForOwner(ownerId, invoiceId);
+}
+
+export async function updateInvoice(ownerId, invoiceId, payload = {}) {
+  const savedId = await withTransaction(async (tx) => {
+    const rows = await tx.sql("SELECT * FROM invoices WHERE id = $1 AND owner_id = $2 FOR UPDATE", [
+      invoiceId,
+      ownerId,
+    ]);
+    const existing = mapInvoice(rows[0]);
+    if (!existing) return null;
+    existing.items = await getInvoiceItems(existing.id, tx.sql);
+    const userRows = await tx.sql(`SELECT ${USER_COLUMNS} FROM users WHERE id = $1`, [ownerId]);
+    const user = publicUser(userRows[0]);
+
+    const customerName =
+      payload.customer_name !== undefined ? cleanText(payload.customer_name, 120) : existing.customer_name;
+    if (!customerName) throw new Error("Customer name is required.");
+    const phoneVal = phoneInput(payload);
+    const customerContact =
+      phoneVal !== undefined ? cleanText(phoneVal, 120) : existing.customer_contact;
+    const customerEmail =
+      payload.customer_email !== undefined ? cleanText(payload.customer_email, 200) : existing.customer_email || "";
+    const jobSite = payload.job_site !== undefined ? cleanText(payload.job_site, 240) : existing.job_site || "";
+    const jobTitle = payload.job_title !== undefined ? cleanText(payload.job_title, 160) : existing.job_title;
+    const dueLabel =
+      payload.due_label !== undefined
+        ? cleanText(payload.due_label, 120) || "Due upon completion"
+        : existing.due_label;
+    const notes = payload.notes !== undefined ? cleanText(payload.notes, 1000) : existing.notes || "";
+    const paymentInstructions =
+      payload.payment_instructions !== undefined
+        ? cleanPaymentInstructions(payload.payment_instructions) || existing.payment_instructions
+        : existing.payment_instructions;
+    const clientId =
+      payload.client_id !== undefined
+        ? await resolveClientId(ownerId, payload.client_id, tx.sql)
+        : existing.client_id;
+    const taxRateBps =
+      payload.tax_percent !== undefined ? parseTaxPercentToBps(payload.tax_percent) : existing.tax_rate_bps;
+    const discountCents =
+      payload.discount !== undefined ? parseDiscountToCents(payload.discount) : existing.discount_cents || 0;
+
+    const itemsToUse =
+      payload.items !== undefined
+        ? parseLineItemsInput(payload.items)
+        : existing.items.map((it) => ({
+            description: it.description,
+            qty_thousandths: it.qty_thousandths,
+            unit: it.unit,
+            unit_price_cents: it.unit_price_cents,
+          }));
+    if (itemsToUse.length === 0) throw new Error("Add at least one line item before saving.");
+    const totals = computeDocumentTotals(itemsToUse, taxRateBps, discountCents);
+    const depositCents =
+      payload.deposit !== undefined ? asDepositCents(payload.deposit, totals.total_cents) : existing.deposit_cents;
+    if (depositCents != null && depositCents > totals.total_cents) {
+      throw new Error("Deposit cannot be more than the total.");
+    }
+
+    const nextStatus =
+      payload.status === "paid" ? "paid" : payload.status === "unpaid" ? "unpaid" : existing.status;
+    const paidAt = nextStatus === "paid" ? existing.paid_at || nowIso() : null;
+    const paymentMethods = buildInvoicePaymentMethods(user, payload, existing.payment_methods);
+
+    await tx.sql(
+      `UPDATE invoices
+       SET customer_name = $1, customer_contact = $2, customer_email = $3, job_site = $4,
+           job_title = $5, due_label = $6, notes = $7, payment_instructions = $8,
+           payment_methods_json = $9, client_id = $10,
+           subtotal_cents = $11, discount_cents = $12, tax_rate_bps = $13, tax_cents = $14,
+           total_cents = $15, deposit_cents = $16, status = $17, paid_at = $18,
+           updated_at = NOW()
+       WHERE id = $19 AND owner_id = $20`,
+      [
+        customerName,
+        customerContact,
+        customerEmail,
+        jobSite,
+        jobTitle,
+        dueLabel,
+        notes,
+        paymentInstructions,
+        JSON.stringify(paymentMethods),
+        clientId,
+        totals.subtotal_cents,
+        totals.discount_cents,
+        totals.tax_rate_bps,
+        totals.tax_cents,
+        totals.total_cents,
+        depositCents,
+        nextStatus,
+        paidAt,
+        invoiceId,
+        ownerId,
+      ],
+    );
+
+    if (payload.items !== undefined) {
+      await tx.sql("DELETE FROM invoice_items WHERE invoice_id = $1", [invoiceId]);
+      for (let idx = 0; idx < totals.items.length; idx++) {
+        const item = totals.items[idx];
+        await tx.sql(
+          `INSERT INTO invoice_items (invoice_id, sort_order, description, qty_thousandths, unit, unit_price_cents, line_total_cents)
+           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [invoiceId, idx, item.description, item.qty_thousandths, item.unit, item.unit_price_cents, item.line_total_cents],
+        );
+      }
+    }
+
+    return invoiceId;
+  });
+
+  if (!savedId) return null;
+  return getInvoiceForOwner(ownerId, savedId);
+}
+
+export async function deleteInvoice(ownerId, invoiceId) {
+  return withTransaction(async (tx) => {
+    const rows = await tx.sql(
+      "SELECT id, estimate_id FROM invoices WHERE id = $1 AND owner_id = $2 FOR UPDATE",
+      [invoiceId, ownerId],
+    );
+    if (!rows[0]) return false;
+    const estimateId = rows[0].estimate_id == null ? null : asInt(rows[0].estimate_id);
+    await tx.sql("DELETE FROM invoices WHERE id = $1 AND owner_id = $2", [invoiceId, ownerId]);
+    if (estimateId) {
+      await tx.sql(
+        "UPDATE estimates SET status = 'accepted', updated_at = NOW() WHERE id = $1 AND owner_id = $2 AND status = 'invoiced'",
+        [estimateId, ownerId],
+      );
+    }
+    return true;
+  });
 }
 
 export async function setInvoiceStatus(ownerId, invoiceId, status) {
@@ -1478,8 +1998,8 @@ export async function getPublicInvoiceByToken(token) {
   if (!token || typeof token !== "string") return null;
   const rows = await sql(
     `SELECT i.id, i.doc_number, i.share_token, i.customer_name, i.job_title, i.job_site,
-            i.payment_instructions, i.payment_methods_json, i.due_label, i.status,
-            i.subtotal_cents, i.tax_rate_bps, i.tax_cents, i.total_cents, i.deposit_cents,
+            i.payment_instructions, i.payment_methods_json, i.due_label, i.notes, i.status,
+            i.subtotal_cents, i.discount_cents, i.tax_rate_bps, i.tax_cents, i.total_cents, i.deposit_cents,
             i.paid_at, i.created_at, u.business_name
      FROM invoices i
      JOIN users u ON u.id = i.owner_id

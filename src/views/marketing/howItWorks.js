@@ -52,7 +52,7 @@ const STAGES = [
     name: "Get paid",
     duration: "1 TAP",
     heading: "Turn the signed quote into a zero-fee invoice.",
-    body: "One tap copies every approved line onto an invoice with your payment instructions. List Venmo, Zelle, Cash App, PayPal, check, or bank transfer. Track open invoices oldest first and text a reminder from your own number.",
+    body: "One tap copies every approved line onto an invoice (or create a standalone invoice anytime) with your payment instructions. Add any payment option or custom payment link — Venmo, Zelle, Cash App, PayPal, Square, Stripe, QR code, custom URL, check, cash, or bank transfer — with a 0% invoice cut.",
     skips: "Skips: losing 2.9% plus 30 cents on every job and rewriting invoices from scratch.",
     screen: "invoice",
     crop: "hiw-crop-paid",

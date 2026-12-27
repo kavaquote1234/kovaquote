@@ -491,7 +491,7 @@ export function renderSecurityPage() {
     ["Rate limiting and login lockout", "Sliding-window rate limits and brute-force login lockouts protect signup, login, reset, and contact endpoints."],
     ["Parameterized PostgreSQL queries", "Every database read and write uses parameterized queries to block SQL injection."],
     ["Recovery-code password reset", "Because KovaQuote does not send email, password resets use a one-time recovery code shown at signup or regenerated in Settings."],
-    ["Zero customer card storage", "Customers pay you directly via Venmo, Zelle, Cash App, PayPal, check, or bank transfer. KovaQuote never collects or stores customer credit cards."],
+    ["Zero customer card storage", "Customers pay you directly via any payment link or method you list (Venmo, Zelle, Cash App, PayPal, Square, Stripe, custom URL, check, cash, or bank transfer). KovaQuote takes 0% and never collects or stores customer credit cards."],
   ];
   const rowsHtml = controls.map(([q, a]) => `<div class="faq-item"><dt class="faq-q">${escapeHtml(q)}</dt><dd class="faq-a">${escapeHtml(a)}</dd></div>`).join("");
 

@@ -25,7 +25,7 @@ const MATRIX_SECTIONS = [
     rows: [
       ["One-tap estimate to invoice", "Included", "Included"],
       ["Payment processing cut", "0%", "0%"],
-      ["Venmo, Zelle, Cash App, PayPal links", "Included", "Included"],
+      ["Any payment option or custom payment link (0% cut)", "Included", "Included"],
       ["Check, cash, and bank transfer notes", "Included", "Included"],
       ["Custom HTTPS payment link", "Included", "Included"],
       ["Manual mark-paid tracking", "Included", "Included"],
@@ -53,7 +53,7 @@ const PRICING_FAQS = [
   },
   {
     q: "Does KovaQuote take a cut of my invoices?",
-    a: "No. KovaQuote does not process customer payments and takes 0% of every job. Your customer pays you directly by Venmo, Zelle, Cash App, PayPal, check, or bank transfer.",
+    a: "No. KovaQuote does not process customer payments and takes 0% of every job. Your customer pays you directly using any payment option or custom payment link you list — Venmo, Zelle, Cash App, PayPal, Square, Stripe, QR code, custom URL, check, cash, or bank transfer.",
   },
   {
     q: "What happens if I hit 5 quotes on the Free plan?",

@@ -4,7 +4,7 @@ import { escapeHtml } from "../lib/security.js";
 const PRODUCT_ITEMS = [
   { href: "/features/quotes", title: "Quotes", desc: "Build line-item quotes on your phone in four minutes." },
   { href: "/features/invoicing", title: "Invoicing", desc: "Turn any signed estimate into an invoice in one tap." },
-  { href: "/features/payments", title: "Direct payments", desc: "Get paid by Venmo, Zelle, Cash App, or check with 0% fees." },
+  { href: "/features/payments", title: "Direct payments", desc: "Get paid via any payment link or method with a 0% invoice cut." },
   { href: "/features/follow-up", title: "Follow-up", desc: "Track oldest unpaid invoices and text reminders from your number." },
   { href: "/how-it-works", title: "How it works", desc: "From driveway walkthrough to paid invoice, step by step." },
 ];

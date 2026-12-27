@@ -213,14 +213,19 @@ export function layout({ title, user, activeNav = "all", body, narrow = false, r
   const sidebar = user
     ? `<aside class="desktop-sidebar">
         <a href="/" class="brand-mark">${brandLockup()}</a>
-        <a href="/estimates/new" class="btn btn-primary btn-full" style="margin-top:20px;">${icon("plus")}<span>New estimate</span></a>
+        <div class="sidebar-cta-stack" style="margin-top:20px;">
+          <a href="/estimates/new" class="btn btn-primary btn-full">${icon("plus")}<span>New quote</span></a>
+          <a href="/invoices/new" class="btn btn-secondary btn-full">${icon("invoice")}<span>New invoice</span></a>
+        </div>
         <nav class="sidebar-nav" aria-label="Workspace">
           ${navItem("/?filter=all", "all", "All work")}
-          ${navItem("/?filter=estimates", "estimates", "Estimates")}
+          ${navItem("/?filter=estimates", "estimates", "Quotes")}
           ${navItem("/?filter=invoices", "invoices", "Invoices")}
           ${navItem("/unpaid", "unpaid", "Unpaid")}
+          ${navItem("/clients", "clients", "Clients")}
+          ${navItem("/services", "services", "Saved services")}
           <div class="sidebar-divider"></div>
-          ${navItem("/help", "help", "Help")}
+          ${navItem("/help", "help", "How it works")}
           ${navItem("/pricing", "pricing", "Pricing")}
           ${navItem("/settings", "settings", "Settings")}
         </nav>
@@ -230,15 +235,25 @@ export function layout({ title, user, activeNav = "all", body, narrow = false, r
       </aside>`
     : "";
 
+  const mobileSubNav = user
+    ? `<nav class="mobile-subnav no-print" aria-label="Workspace sections">
+        ${navItem("/?filter=all", "all", "Work")}
+        ${navItem("/?filter=estimates", "estimates", "Quotes")}
+        ${navItem("/?filter=invoices", "invoices", "Invoices")}
+        ${navItem("/unpaid", "unpaid", "Unpaid")}
+        ${navItem("/clients", "clients", "Clients")}
+        ${navItem("/services", "services", "Services")}
+      </nav>`
+    : "";
+
   const mobileHeader = user
-    ? `<header class="mobile-header">
+    ? `<header class="mobile-header no-print">
         <a href="/" class="brand-mark">${brandLockup()}</a>
         <nav class="top-nav" aria-label="Main">
-          <a href="/help">Help</a>
-          <a href="/pricing">Pricing</a>
+          <a href="/help">Guide</a>
           <a href="/settings">Settings</a>
         </nav>
-      </header>`
+      </header>${mobileSubNav}`
     : `<header class="mobile-header">
         <a href="/welcome" class="brand-mark">${brandLockup()}</a>
         <nav class="top-nav" aria-label="Main">

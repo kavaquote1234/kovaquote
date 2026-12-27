@@ -92,7 +92,7 @@ export function renderHomePage() {
           <div class="hero-copy">
             <p class="eyebrow">Built for solo and small businesses</p>
             <h1 id="hero-heading" class="display-h1 hero-title">Send a quote in 4&nbsp;minutes.</h1>
-            <p class="lead hero-sub">Simple phone quoting with zero learning curve. You do not need huge software just to quote a job and get paid.</p>
+            <p class="lead hero-sub">Write a quote on your phone, send the client a link for no-app e-sign, turn it into an invoice in one tap, and get paid via any payment link or method with a 0% invoice cut.</p>
             <div class="hero-actions">
               <a class="btn btn-primary" href="/signup">Start a free quote</a>
               <a class="link-underlined" href="/how-it-works">See how it works</a>
@@ -113,7 +113,7 @@ export function renderHomePage() {
           <li>$0 free plan, 5 quotes a month, no card</li>
           <li>$19/mo unlimited</li>
           <li>18 trades</li>
-          <li>1-tap quote to invoice</li>
+          <li>0% cut · any payment link or method</li>
         </ul>
       </div>
     </section>
@@ -165,7 +165,7 @@ export function renderHomePage() {
           <div class="money-copy">
             <p class="eyebrow">Getting paid</p>
             <h2 id="money-heading" class="display-h2 money-title">Keep 100% of every invoice.</h2>
-            <p class="money-lead">Approved quotes turn into invoices in one tap. List Venmo, Zelle, Cash App, PayPal, check, or bank transfer on your invoice.</p>
+            <p class="money-lead">Approved quotes turn into invoices in one tap (or create a standalone invoice anytime). Add any payment option or custom payment link — Venmo, Zelle, Cash App, PayPal, Square, Stripe, QR code, custom URL, check, cash, or bank transfer — with a 0% invoice cut.</p>
             <p class="money-body">Your customer pays you directly. KovaQuote takes 0% of your invoice and never holds your money. When funds land, tap mark paid and track anything overdue oldest first.</p>
             <div class="money-stat">
               <span class="money-stat-num mono">0%</span>

@@ -31,6 +31,25 @@ export function parseMoneyToCents(raw) {
   return Number(cents);
 }
 
+export function parseDiscountToCents(raw) {
+  if (raw === null || raw === undefined) return 0;
+  if (typeof raw === "object") {
+    const err = new Error("Please send text in a plain text format.");
+    err.statusCode = 400;
+    throw err;
+  }
+  const str = String(raw).trim();
+  if (str === "") return 0;
+  if (str.startsWith("-") || str.includes("-")) {
+    throw new Error("Discount cannot be negative.");
+  }
+  try {
+    return parseMoneyToCents(str);
+  } catch {
+    throw new Error("Discount must be a dollar amount.");
+  }
+}
+
 export function parseDepositToCents(raw) {
   if (raw === null || raw === undefined) return null;
   if (typeof raw === "object") {
@@ -117,9 +136,12 @@ export function computeLineTotalCents(qtyThousandths, unitPriceCents) {
 /**
  * Compute line totals, subtotal, tax, and grand total in integer cents.
  */
-export function computeDocumentTotals(items, taxRateBps = 0) {
+export function computeDocumentTotals(items, taxRateBps = 0, discountCents = 0) {
   if (!Number.isInteger(taxRateBps) || taxRateBps < 0 || taxRateBps > MAX_TAX_BPS) {
     throw new Error("Invalid tax rate basis points.");
+  }
+  if (!Number.isInteger(discountCents) || discountCents < 0) {
+    throw new Error("Invalid discount cents.");
   }
   let subtotalCents = 0n;
   const computedItems = items.map((item) => {
@@ -130,11 +152,14 @@ export function computeDocumentTotals(items, taxRateBps = 0) {
       line_total_cents: lineTotalCents,
     };
   });
-  const taxCents = Number((subtotalCents * BigInt(taxRateBps) + 5000n) / 10000n);
-  const totalCents = Number(subtotalCents) + taxCents;
+  const safeDiscount = Math.min(discountCents, Number(subtotalCents));
+  const taxableCents = subtotalCents - BigInt(safeDiscount);
+  const taxCents = Number((taxableCents * BigInt(taxRateBps) + 5000n) / 10000n);
+  const totalCents = Number(taxableCents) + taxCents;
   return {
     items: computedItems,
     subtotal_cents: Number(subtotalCents),
+    discount_cents: safeDiscount,
     tax_rate_bps: taxRateBps,
     tax_cents: taxCents,
     total_cents: totalCents,
