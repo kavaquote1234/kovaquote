@@ -350,3 +350,16 @@ export function marketingShell({ title, body, extraClass = "", robots = "", cano
 </body>
 </html>`;
 }
+
+export function invoiceDisplayNumber(invoice) {
+  const n = invoice?.doc_number ?? "";
+  if (invoice?.invoice_kind === "deposit") return String(n) + "-DEP";
+  if (invoice?.invoice_kind === "balance") return String(n) + "-BAL";
+  return String(n);
+}
+
+export function invoiceKindBadge(invoice) {
+  if (invoice?.invoice_kind === "deposit") return '<span class="status-pill">Deposit</span>';
+  if (invoice?.invoice_kind === "balance") return '<span class="status-pill">Balance</span>';
+  return "";
+}

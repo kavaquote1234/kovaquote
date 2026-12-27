@@ -204,7 +204,7 @@ function renderStep3({ savedItems = [], notice = "", error = "", submitted = nul
   return '<div class="card form-stack wizard-card">' +
     '<div class="wizard-card-head"><span class="wizard-kicker">Step 3 of 5</span>' +
     '<h2 class="section-heading">Saved Services &amp; Standard Rates</h2>' +
-    '<p class="page-lead">Save 1&ndash;3 common jobs once so you can tap them into any quote in seconds. Tap a trade preset below to load starter items immediately, or type your own.</p></div>' +
+    '<p class="page-lead">Save your common jobs once so you can tap them into any quote in seconds. Tap a trade preset below to load starter items immediately, or type your own.</p></div>' +
     noticeHtml + errHtml +
     '<div class="wizard-presets-block"><div class="field-label">One-tap trade starter presets</div>' +
     '<div class="wizard-preset-grid">' + presetBtns + '</div></div>' +

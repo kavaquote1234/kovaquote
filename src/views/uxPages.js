@@ -1,6 +1,6 @@
 import { escapeHtml } from "../lib/security.js";
 import { formatCents, formatCentsPlain, formatTaxPercent } from "../lib/money.js";
-import { icon, layout } from "./html.js";
+import { icon, layout, invoiceDisplayNumber } from "./html.js";
 
 export function renderOnboardingChecklist(onboarding) {
   if (!onboarding || !Array.isArray(onboarding.steps)) return "";
@@ -212,7 +212,12 @@ export function renderClientsPage({ user, clients, notice = "", error = "", subm
   if (q) clients = clients.filter((c) => [c.name, c.phone, c.email, c.address, c.notes].join(" ").toLowerCase().includes(q));
   const src = submitted || {};
   const listHtml =
-    clients.length === 0
+    clients.length === 0 && q
+      ? `<div class="card empty-state">
+          <h2>No matching clients found</h2>
+          <p><a href="/clients">Clear search</a></p>
+        </div>`
+      : clients.length === 0
       ? `<div class="card empty-state">
           <h2>Save your repeat clients</h2>
           <p class="page-lead">Add a client once to auto-fill their name, phone, email, and job address on any new quote or invoice.</p>
@@ -450,8 +455,8 @@ export function renderInvoiceBuilderPage({ user, invoice, savedItems = [], clien
 
   const body = `
     <div class="page-head">
-      <a href="${isEdit ? `/invoices/${invoice.id}` : "/?filter=invoices"}" class="back-link">${icon("arrowLeft", "icon icon-sm")} ${isEdit ? `Invoice #${invoice.doc_number}` : "Invoices"}</a>
-      <h1>${isEdit ? `Edit invoice #${invoice.doc_number}` : "New standalone invoice"}</h1>
+      <a href="${isEdit ? `/invoices/${invoice.id}` : "/?filter=invoices"}" class="back-link">${icon("arrowLeft", "icon icon-sm")} ${isEdit ? `Invoice #${invoiceDisplayNumber(invoice)}` : "Invoices"}</a>
+      <h1>${isEdit ? `Edit invoice #${invoiceDisplayNumber(invoice)}` : "New standalone invoice"}</h1>
       <p class="page-lead">${isEdit ? "Update line items, due date, notes, payment options, or status." : "Create an invoice directly without needing a quote first. Your customer pays you directly with a 0% invoice cut."}</p>
     </div>
     ${error ? `<div class="banner banner-red" role="alert">${escapeHtml(error)}</div>` : ""}
@@ -509,5 +514,5 @@ export function renderInvoiceBuilderPage({ user, invoice, savedItems = [], clien
         <a href="${isEdit ? `/invoices/${invoice.id}` : "/?filter=invoices"}" class="btn btn-secondary btn-full">Cancel</a>
       </div>
     </form>`;
-  return layout({ title: isEdit ? `Edit invoice #${invoice.doc_number}` : "New invoice", user, activeNav: "invoices", body, narrow: true });
+  return layout({ title: isEdit ? `Edit invoice #${invoiceDisplayNumber(invoice)}` : "New invoice", user, activeNav: "invoices", body, narrow: true });
 }

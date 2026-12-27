@@ -895,7 +895,7 @@ export const TRADE_STARTER_PRESETS = {
   roofing: {
     label: "Roofing",
     items: [
-      { description: "Roof Inspection & Estimate Visit", unit: "visit", price: "0.00" },
+      { description: "Roof Inspection & Estimate Visit", unit: "visit", price: "95.00" },
       { description: "Shingle Repair", unit: "job", price: "350.00" },
       { description: "Gutter Cleaning", unit: "job", price: "175.00" },
     ],
@@ -2327,7 +2327,7 @@ export async function getPublicInvoiceByToken(token) {
     `SELECT i.id, i.doc_number, i.share_token, i.customer_name, i.job_title, i.job_site,
             i.payment_instructions, i.payment_methods_json, i.due_label, i.notes, i.status,
             i.subtotal_cents, i.discount_cents, i.tax_rate_bps, i.tax_cents, i.total_cents, i.deposit_cents,
-            i.paid_at, i.created_at, u.business_name, u.timezone, u.timezone_confirmed, u.logo_data_url
+            i.paid_at, i.created_at, i.invoice_kind, u.business_name, u.timezone, u.timezone_confirmed, u.logo_data_url
      FROM invoices i
      JOIN users u ON u.id = i.owner_id
      WHERE i.share_token = $1`,
@@ -2369,7 +2369,7 @@ export async function listWorkspaceRecords(ownerId) {
   const invoices = (
     await sql(
       `SELECT id, estimate_id, doc_number, share_token, customer_name, customer_contact, job_title,
-              status, subtotal_cents, tax_cents, total_cents, deposit_cents, sent_at, paid_at, reminded_at, created_at, updated_at
+              status, subtotal_cents, tax_cents, total_cents, deposit_cents, sent_at, paid_at, reminded_at, created_at, updated_at, invoice_kind
        FROM invoices
        WHERE owner_id = $1
        ORDER BY updated_at DESC, id DESC`,
@@ -2395,7 +2395,7 @@ export async function listWorkspaceRecords(ownerId) {
 export async function listUnpaidInvoices(ownerId) {
   const rows = await sql(
     `SELECT id, estimate_id, doc_number, share_token, customer_name, customer_contact, job_title,
-            status, total_cents, deposit_cents, sent_at, paid_at, reminded_at, created_at, updated_at
+            status, total_cents, deposit_cents, sent_at, paid_at, reminded_at, created_at, updated_at, invoice_kind
      FROM invoices
      WHERE owner_id = $1 AND NOT (status = 'paid' AND paid_at IS NOT NULL)
      ORDER BY COALESCE(sent_at, created_at) ASC, id ASC`,

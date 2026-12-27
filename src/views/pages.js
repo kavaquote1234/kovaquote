@@ -49,6 +49,8 @@ import {
   formatShortDate,
   formatApprovalStamp,
   formatValidUntil,
+  invoiceDisplayNumber,
+  invoiceKindBadge,
   icon,
   invoiceReminderSmsBody,
   invoiceSentAgoLabel,
@@ -422,10 +424,11 @@ export function renderHomePage({ user, records, filter = "all", usage, sort = "n
       rows.push({
         kind: "invoice",
         id: inv.id,
-        doc_number: inv.doc_number,
+        doc_number: invoiceDisplayNumber(inv),
+        invoice_kind: inv.invoice_kind || "full",
         sort_title: inv.job_title || "",
         customer_name: inv.customer_name || "Untitled customer",
-        job_title: inv.job_title || `Invoice #${inv.doc_number}`,
+        job_title: inv.job_title || `Invoice #${invoiceDisplayNumber(inv)}`,
         status: paid ? "paid" : "unpaid",
         total_cents: inv.total_cents,
         deposit_cents: inv.deposit_cents,
@@ -457,10 +460,11 @@ export function renderHomePage({ user, records, filter = "all", usage, sort = "n
       rows.push({
         kind: "invoice",
         id: inv.id,
-        doc_number: inv.doc_number,
+        doc_number: invoiceDisplayNumber(inv),
+        invoice_kind: inv.invoice_kind || "full",
         sort_title: inv.job_title || "",
         customer_name: inv.customer_name || "Untitled customer",
-        job_title: inv.job_title || `Invoice #${inv.doc_number}`,
+        job_title: inv.job_title || `Invoice #${invoiceDisplayNumber(inv)}`,
         status: paid ? "paid" : "unpaid",
         total_cents: inv.total_cents,
         deposit_cents: inv.deposit_cents,
@@ -503,7 +507,7 @@ export function renderHomePage({ user, records, filter = "all", usage, sort = "n
   if (q) {
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
-      const hay = [row.customer_name, row.job_title, row.doc_number, row.status, row.kind].join(" ").toLowerCase();
+      const hay = [row.customer_name, row.job_title, row.doc_number, row.status, row.kind, row.invoice_kind].join(" ").toLowerCase();
       if (!hay.includes(q)) rows.splice(i, 1);
     }
   }
@@ -514,8 +518,10 @@ export function renderHomePage({ user, records, filter = "all", usage, sort = "n
     <button class="btn btn-secondary" type="submit">Search</button>
   </form>`;
 
-  const emptyTitle =
-    filter === "invoices"
+  const searchMiss = Boolean(q) && rows.length === 0;
+  const emptyTitle = searchMiss
+    ? (filter === "invoices" ? "No matching invoices found" : filter === "estimates" ? "No matching quotes found" : "No matching jobs found")
+    : filter === "invoices"
       ? "No invoices yet"
       : filter === "estimates"
         ? "No quotes yet"
@@ -533,8 +539,7 @@ export function renderHomePage({ user, records, filter = "all", usage, sort = "n
     rows.length === 0
       ? `<div class="card empty-state">
           <h2>${emptyTitle}</h2>
-          <p class="page-lead">${emptyLead}</p>
-          ${emptyCta}
+          ${searchMiss ? `<p><a href="${escapeHtml(basePath)}${filter && filter !== "all" ? `?filter=${escapeHtml(filter)}` : ""}">Clear search</a></p>` : `<p class="page-lead">${emptyLead}</p>${emptyCta}`}
         </div>`
       : `<div class="record-list">${rows
           .map(
@@ -549,7 +554,7 @@ export function renderHomePage({ user, records, filter = "all", usage, sort = "n
                 <div class="record-customer"><a href="${r.href}">${escapeHtml(r.customer_name)}</a></div>
                 <div class="record-amount num">${formatCents(amount)}</div>
               </div>
-              <div class="record-job"><span class="record-number num">${r.kind === "invoice" ? "Invoice" : "Estimate"} #${escapeHtml(String(r.doc_number ?? ""))}</span> · ${escapeHtml(job)}</div>
+              <div class="record-job"><span class="record-number num">${r.kind === "invoice" ? "Invoice" : "Estimate"} #${escapeHtml(String(r.doc_number ?? ""))}</span>${r.kind === "invoice" ? invoiceKindBadge(r) : ""} · ${escapeHtml(job)}</div>
               <div class="record-bottom">${statusPill(r.status)}${nextAction(r)}</div>
             </article>`;
             },
@@ -1264,7 +1269,7 @@ function sendInvoiceCard({ user, invoice, shareUrl }) {
   const payloads = buildSendPayloads({
     user,
     docType: "invoice",
-    doc: invoice,
+    doc: { ...invoice, doc_number: invoiceDisplayNumber(invoice) },
     totalLabel: formatCents(balanceCents),
     shareUrl,
   });
@@ -1290,7 +1295,7 @@ export function renderInvoicePage({ user, invoice, baseUrl, notice = "" }) {
   const body = `
     <div class="page-head no-print">
       <a href="/?filter=invoices" class="back-link">${icon("arrowLeft", "icon icon-sm")} All invoices</a>
-      <h1>Invoice #${invoice.doc_number}</h1>
+      <h1>Invoice #${invoiceDisplayNumber(invoice)} ${invoiceKindBadge(invoice)}</h1>
       <div>${statusPill(paid ? "paid" : "unpaid")}</div>
       <p class="page-lead">${escapeHtml(invoiceSentAgoLabel(invoice))}</p>
     </div>
@@ -1299,7 +1304,7 @@ export function renderInvoicePage({ user, invoice, baseUrl, notice = "" }) {
     ${renderInvoiceStageBar(invoice)}
     ${sendInvoiceCard({ user, invoice, shareUrl })}
     <article class="doc-card printable-ledger">
-      ${logoImg(user.logo_data_url, user.business_name)}<div class="doc-kicker">${escapeHtml(user.business_name)} · Invoice #${invoice.doc_number}</div>
+      ${logoImg(user.logo_data_url, user.business_name)}<div class="doc-kicker">${escapeHtml(user.business_name)} · Invoice #${invoiceDisplayNumber(invoice)}${invoice.invoice_kind === "deposit" ? " · Deposit" : invoice.invoice_kind === "balance" ? " · Balance" : ""}</div>
       <h2>${escapeHtml(invoice.job_title || "Invoice")}</h2>
       <p>Bill to <strong>${escapeHtml(invoice.customer_name)}</strong></p>
       ${invoice.due_label ? `<p class="muted">Terms: ${escapeHtml(invoice.due_label)}</p>` : ""}
@@ -1325,14 +1330,14 @@ export function renderInvoicePage({ user, invoice, baseUrl, notice = "" }) {
     <section class="card quote-manage no-print" aria-label="Manage invoice">
       <details class="delete-quote">
         <summary>Delete invoice</summary>
-        <p class="page-lead">Delete invoice #${escapeHtml(String(invoice.doc_number))}? This cannot be undone.${invoice.estimate_id ? " Its linked estimate will return to Accepted." : ""}</p>
-        <form method="POST" action="/invoices/${invoice.id}/delete" class="delete-quote-actions" data-confirm-delete="Delete invoice #${escapeHtml(String(invoice.doc_number))}? This cannot be undone.">
+        <p class="page-lead">Delete invoice #${escapeHtml(invoiceDisplayNumber(invoice))}? This cannot be undone.${invoice.estimate_id ? " Its linked estimate will return to Accepted." : ""}</p>
+        <form method="POST" action="/invoices/${invoice.id}/delete" class="delete-quote-actions" data-confirm-delete="Delete invoice #${escapeHtml(invoiceDisplayNumber(invoice))}? This cannot be undone.">
           <input type="hidden" name="confirm" value="yes">
-          <button type="submit" class="btn btn-danger">Yes, delete invoice #${escapeHtml(String(invoice.doc_number))}</button>
+          <button type="submit" class="btn btn-danger">Yes, delete invoice #${escapeHtml(invoiceDisplayNumber(invoice))}</button>
         </form>
       </details>
     </section>`;
-  return layout({ title: `Invoice #${invoice.doc_number}`, user, activeNav: "invoices", body, narrow: true });
+  return layout({ title: `Invoice #${invoiceDisplayNumber(invoice)}`, user, activeNav: "invoices", body, narrow: true });
 }
 
 export function renderPublicEstimatePage({ doc, message, error }) {
@@ -1424,7 +1429,7 @@ export function renderPublicInvoicePage({ doc }) {
   const body = `
     <article class="doc-card public-doc">
       ${logoImg(doc.logo_data_url, doc.business_name)}<div class="doc-kicker">${escapeHtml(doc.business_name)}</div>
-      <div class="doc-meta">Invoice #${doc.doc_number}</div>
+      <div class="doc-meta">Invoice #${invoiceDisplayNumber(doc)}${doc.invoice_kind === "deposit" ? " · Deposit" : doc.invoice_kind === "balance" ? " · Balance" : ""}</div>
       <h1>${escapeHtml(doc.job_title || "Invoice")}</h1>
       <p>Bill to ${escapeHtml(doc.customer_name)}</p>
       ${customerDetailsBlock(doc, { phone: false })}
@@ -1727,7 +1732,7 @@ export function renderUnpaidInvoicesPage({ user, invoices, baseUrl }) {
       const balanceCents = invoiceBalanceCents(inv);
       const smsBody = invoiceReminderSmsBody({
         customerName: inv.customer_name,
-        docNumber: inv.doc_number,
+        docNumber: invoiceDisplayNumber(inv),
         amountLabel: formatCents(inv.total_cents),
         shareUrl,
         businessName: user.business_name,
@@ -1747,7 +1752,7 @@ export function renderUnpaidInvoicesPage({ user, invoices, baseUrl }) {
           <div class="record-customer"><a href="/invoices/${inv.id}">${escapeHtml(inv.customer_name || "Customer")}</a></div>
           ${amountBlock}
         </div>
-        <div class="record-job">Invoice #${escapeHtml(String(inv.doc_number))} · ${escapeHtml(sentLabel)}</div>
+        <div class="record-job">Invoice #${escapeHtml(invoiceDisplayNumber(inv))}${inv.invoice_kind === "deposit" ? " · Deposit" : inv.invoice_kind === "balance" ? " · Balance" : ""} · ${escapeHtml(sentLabel)}</div>
         ${depositNote}
         ${inv.reminded_at ? `<p class="page-lead">Reminded on ${escapeHtml(formatShortDate(inv.reminded_at, businessDisplayTimeZone(user)))}</p>` : ""}
         ${

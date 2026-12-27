@@ -1,3 +1,4 @@
+import { invoiceDisplayNumber } from "../views/html.js";
 import { renderSetupWizardPage } from "../views/setupWizard.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -237,7 +238,7 @@ function buildCsvExport(records) {
   for (const inv of records.invoices) {
     const status = inv.status === "paid" && inv.paid_at ? "paid" : "unpaid";
     lines.push(
-      ["Invoice", `#${inv.doc_number}`, status, inv.customer_name, inv.customer_contact, inv.job_title, formatCentsPlain(inv.subtotal_cents), formatCentsPlain(inv.tax_cents), formatCentsPlain(inv.total_cents), inv.created_at || "", inv.sent_at || "", "", inv.paid_at || ""]
+      ["Invoice", `#${invoiceDisplayNumber(inv)}`, status, inv.customer_name, inv.customer_contact, inv.job_title, formatCentsPlain(inv.subtotal_cents), formatCentsPlain(inv.tax_cents), formatCentsPlain(inv.total_cents), inv.created_at || "", inv.sent_at || "", "", inv.paid_at || ""]
         .map(csvCell)
         .join(","),
     );

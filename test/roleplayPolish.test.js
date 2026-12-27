@@ -245,4 +245,68 @@ describe("Roleplay polish fixes 1-12", () => {
     const detail = await send("/estimates/" + id, { cookie });
     assert.match(detail.text, /Copy Quote Link/);
   });
+
+  it("gives deposit and balance invoices distinct numbers and labels", async () => {
+    const { cookie } = await signup("numbers@example.com");
+    await sql("UPDATE users SET plan = 'monthly' WHERE email = $1", ["numbers@example.com"]);
+    const created = await send("/estimates/save", { method: "POST", cookie, form: { customer_name: "Pat", job_title: "Job", item_description: "Work", item_qty: "1", item_price: "100", deposit: "25" } });
+    const id = (created.headers.get("location") || "").match(/\/estimates\/(\d+)/)?.[1];
+    await send("/estimates/" + id + "/send", { method: "POST", cookie, form: {} });
+    const est = await sql("SELECT share_token, doc_number FROM estimates WHERE id = $1", [id]);
+    await send("/e/" + est[0].share_token + "/approve", { method: "POST", form: { approver_name: "Pat", esign_acknowledged: "1", signature_typed: "Pat" } });
+    const dep = await send("/estimates/" + id + "/convert", { method: "POST", cookie, form: { kind: "deposit" } });
+    const bal = await send("/estimates/" + id + "/convert", { method: "POST", cookie, form: { kind: "balance" } });
+    const depId = (dep.headers.get("location") || "").match(/\/invoices\/(\d+)/)?.[1];
+    const balId = (bal.headers.get("location") || "").match(/\/invoices\/(\d+)/)?.[1];
+    const n = String(est[0].doc_number);
+    const depPage = await send("/invoices/" + depId, { cookie });
+    const balPage = await send("/invoices/" + balId, { cookie });
+    assert.match(depPage.text, new RegExp("Invoice #" + n + "-DEP"));
+    assert.match(depPage.text, /Deposit/);
+    assert.match(balPage.text, new RegExp("Invoice #" + n + "-BAL"));
+    assert.match(balPage.text, /Balance/);
+    assert.doesNotMatch(depPage.text, new RegExp("Invoice #" + n + "-BAL"));
+    const list = await send("/?filter=invoices", { cookie });
+    assert.match(list.text, new RegExp(n + "-DEP"));
+    assert.match(list.text, new RegExp(n + "-BAL"));
+    const searchDep = await send("/?filter=invoices&q=" + n + "-DEP", { cookie });
+    assert.match(searchDep.text, new RegExp(n + "-DEP"));
+    assert.doesNotMatch(searchDep.text, new RegExp(n + "-BAL"));
+    const depToken = (await sql("SELECT share_token FROM invoices WHERE id = $1", [depId]))[0].share_token;
+    const pub = await send("/i/" + depToken);
+    assert.match(pub.text, new RegExp("Invoice #" + n + "-DEP"));
+  });
+
+  it("shows accurate empty-search copy and a clear search link", async () => {
+    const { cookie } = await signup("emptysearch@example.com");
+    await send("/estimates/save", { method: "POST", cookie, form: { customer_name: "Pat", job_title: "Deck", item_description: "Work", item_qty: "1", item_price: "40" } });
+    await send("/clients", { method: "POST", cookie, form: { name: "Pat Client" } });
+    const invoices = await send("/?filter=invoices&q=zzznomatch", { cookie });
+    assert.match(invoices.text, /No matching invoices found/);
+    assert.match(invoices.text, /Clear search/);
+    assert.doesNotMatch(invoices.text, /No invoices yet/);
+    const quotes = await send("/estimates?q=zzznomatch", { cookie });
+    assert.match(quotes.text, /No matching quotes found/);
+    assert.match(quotes.text, /Clear search/);
+    assert.doesNotMatch(quotes.text, /No quotes yet/);
+    const work = await send("/?q=zzznomatch", { cookie });
+    assert.match(work.text, /No matching jobs found/);
+    assert.match(work.text, /Clear search/);
+    const clients = await send("/clients?q=zzznomatch", { cookie });
+    assert.match(clients.text, /No matching clients found/);
+    assert.match(clients.text, /Clear search/);
+    assert.doesNotMatch(clients.text, /Save your repeat clients/);
+  });
+
+  it("prices the roofing inspection preset and uses common-jobs copy", async () => {
+    assert.equal(TRADE_STARTER_PRESETS.roofing.items[0].description, "Roof Inspection & Estimate Visit");
+    assert.equal(TRADE_STARTER_PRESETS.roofing.items[0].price, "95.00");
+    const { cookie } = await signup("roofcopy@example.com");
+    const step3 = await send("/setup?step=3", { cookie });
+    assert.match(step3.text, /Save your common jobs/);
+    assert.doesNotMatch(step3.text, /Save 1(?:&ndash;|–|-)3 common jobs/);
+    await send("/setup/step/3/preset", { method: "POST", cookie, form: { trade: "roofing" } });
+    const saved = await sql("SELECT unit_price_cents FROM saved_items WHERE description = $1", ["Roof Inspection & Estimate Visit"]);
+    assert.equal(Number(saved[0].unit_price_cents), 9500);
+  });
 });
