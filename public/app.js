@@ -1541,7 +1541,7 @@
     try {
       var encoded = encodeURIComponent(value);
       if (encoded.length > 3500) return false;
-      document.cookie = name + "=" + encoded + "; Path=/; Max-Age=604800; SameSite=Lax";
+      document.cookie = name + "=" + encoded + "; Path=/; Max-Age=86400; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
       return true;
     } catch (e) {
       return false;
@@ -1558,9 +1558,11 @@
     var raw = "";
     try { raw = decodeURIComponent(hash.slice(4)); } catch (e) { raw = ""; }
     if (!raw || raw.length > 20000) return "";
-    try { localStorage.setItem(KEY, raw); } catch (e) {}
-    try { sessionStorage.setItem(KEY, raw); } catch (e) {}
-    cookieSet(KEY, raw);
+    var localOk = false;
+    var sessionOk = false;
+    try { localStorage.setItem(KEY, raw); localOk = true; } catch (e) {}
+    try { sessionStorage.setItem(KEY, raw); sessionOk = true; } catch (e) {}
+    if (!localOk && !sessionOk) cookieSet(KEY, raw);
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
     return raw;
   }
@@ -1724,7 +1726,12 @@
       try { raw = sessionStorage.getItem("kq_generator_draft") || ""; } catch (e) {}
     }
     if (!raw) raw = cookieGet("kq_generator_draft");
-    if (raw && raw.length <= 20000) field.value = raw;
+    var storageOk = false;
+    try { localStorage.setItem("__kq_probe__", "1"); localStorage.removeItem("__kq_probe__"); storageOk = true; } catch (e) {}
+    if (!storageOk) {
+      try { sessionStorage.setItem("__kq_probe__", "1"); sessionStorage.removeItem("__kq_probe__"); storageOk = true; } catch (e) {}
+    }
+    if (!storageOk && raw && raw.length <= 20000) field.value = raw;
   }
 
   var refField = document.querySelector('[data-source-field="ref"]');

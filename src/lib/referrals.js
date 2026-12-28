@@ -36,10 +36,10 @@ export function readCookie(request, name) {
 }
 
 export function referralCodeFromRequest(request, url, body = {}) {
-  const bodyRef = normalizeReferralCode(body.ref);
-  if (bodyRef) return bodyRef;
   const cookieRef = normalizeReferralCode(readCookie(request, "kq_ref"));
   if (cookieRef) return cookieRef;
+  const bodyRef = normalizeReferralCode(body.ref);
+  if (bodyRef) return bodyRef;
   return normalizeReferralCode(url?.searchParams?.get("ref"));
 }
 
@@ -100,14 +100,17 @@ export function referralCookie(code, request) {
   return `kq_ref=${encodeURIComponent(clean)}; Path=/; Max-Age=7776000; SameSite=Lax${secure}`;
 }
 
-export function generatorDraftCookie(raw) {
+export function generatorDraftCookie(raw, request) {
   const text = String(raw || "");
-  if (!text || text.length > 3500) return "";
+  if (!text) return "";
+  const encoded = encodeURIComponent(text);
+  if (encoded.length > 3500) return "";
   try {
     const parsed = JSON.parse(text);
     if (!parsed || parsed.v !== 1 || !Array.isArray(parsed.items)) return "";
   } catch {
     return "";
   }
-  return `kq_generator_draft=${encodeURIComponent(text)}; Path=/; Max-Age=604800; SameSite=Lax`;
+  const secure = request?.headers?.get("x-forwarded-proto") === "https" || String(request?.url || "").startsWith("https:") ? "; Secure" : "";
+  return `kq_generator_draft=${encoded}; Path=/; Max-Age=86400; SameSite=Lax${secure}`;
 }

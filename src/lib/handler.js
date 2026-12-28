@@ -21,7 +21,7 @@ import { csvCell, safeEqualStrings } from "./security.js";
 import { checkRateLimit } from "./ratelimit.js";
 import { validateLogoBytes, decodeLogoDataUrl, extractMultipartFile } from "./logo.js";
 import { ingestBeacon, trackServerEvent } from "./analytics.js";
-import { backfillReferralCodes, ensureReferralCode, generatorDraftCookie, normalizeReferralCode, readCookie, referralCodeFromRequest, referralCookie, referralUrl } from "./referrals.js";
+import { ensureReferralCode, generatorDraftCookie, normalizeReferralCode, readCookie, referralCodeFromRequest, referralCookie, referralUrl } from "./referrals.js";
 import {
   checkOwnerLoginLock,
   clearOwnerLoginFailures,
@@ -1055,7 +1055,7 @@ async function dispatchRequest(request) {
             const signupRedirect = redirect("/setup?step=1");
             const signupHeaders = new Headers(signupRedirect.headers);
             signupHeaders.append("set-cookie", sessionCookie(sess.token, request));
-            const draftCookie = generatorDraftCookie(body.generator_draft);
+            const draftCookie = generatorDraftCookie(body.generator_draft, request);
             if (draftCookie) signupHeaders.append("set-cookie", draftCookie);
             return applyHeaders(new Response(null, { status: 303, headers: signupHeaders }), request);
           }
@@ -1997,7 +1997,6 @@ async function dispatchRequest(request) {
         const savedItems = await listSavedItems(user.id);
         const billingNotice = url.searchParams.get("billing") === "success" ? "If payment completed, the plan updates in a moment." : "";
         const referralCode = await ensureReferralCode(user.id);
-        await backfillReferralCodes();
         return applyHeaders(html(renderSettingsPage({ user, savedItems, billingReady, message: billingNotice, referralCode })), request);
       }
       if (method === "POST") {

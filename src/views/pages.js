@@ -1642,7 +1642,6 @@ export function renderSettingsPage({ user, savedItems, message, error, recoveryC
     .join("");
   const body = `
     <div class="page-head"><h1>Settings</h1></div>
-    ${renderReferralPrompt({ code: referralCode || user.referral_code || "" })}
     ${message ? `<div class="banner banner-green">${escapeHtml(message)}</div>` : ""}
     ${error ? `<div class="banner banner-red">${escapeHtml(error)}</div>` : ""}
     <section class="card wizard-settings-banner">
@@ -1718,6 +1717,7 @@ export function renderSettingsPage({ user, savedItems, message, error, recoveryC
       ${recoveryCode ? `<div class="recovery-code-box"><p>Save this recovery code now.</p><p class="recovery-code num">${escapeHtml(recoveryCode)}</p></div>` : ""}
       <form method="POST" action="/settings/recovery-code"><button class="btn btn-secondary" type="submit">Create a new recovery code</button></form>
     </section>
+    ${renderReferralPrompt({ code: referralCode || user.referral_code || "" })}
     <section class="card">
       <h2 class="card-title">Account</h2>
       <p>Signed in as <strong>${escapeHtml(user.email)}</strong></p>

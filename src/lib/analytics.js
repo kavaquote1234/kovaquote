@@ -12,7 +12,7 @@ import {
 const QA_UA_RE = /kovaquote[-_ ]?qa|kq[-_ ]?qa/i;
 
 const BOT_UA_RE =
-  /kovaquote[-_ ]?qa|kq[-_ ]?qa|bot|crawler|spider|slurp|bingpreview|facebookexternalhit|facebot|meta-externalagent|meta-externalfetcher|headless|phantom|selenium|puppeteer|playwright|curl|wget|python|go-http-client|okhttp|axios|node-fetch|undici|render|uptime|monitor|pingdom|datadog|statuscake|betterstack|lighthouse|pagespeed|gtmetrix|ahrefs|semrush|mj12bot|dotbot|bytespider|gptbot|claudebot|anthropic-ai|applebot|yandex|baidu|duckduckbot|sogou|exabot|ia_archiver|whatsapp|telegrambot|slackbot|slack-imgproxy|discordbot|twitterbot|linkedinbot|pinterest|skypeuripreview|embedly|iframely|vkshare|redditbot|snapchat|preview/i;
+  /kovaquote[-_ ]?qa|kq[-_ ]?qa|bot|crawler|spider|slurp|bingpreview|facebookexternalhit|facebot|meta-externalagent|meta-externalfetcher|headless|phantom|selenium|puppeteer|playwright|curl|wget|python|go-http-client|okhttp|axios|node-fetch|undici|render|uptime|monitor|pingdom|datadog|statuscake|betterstack|lighthouse|pagespeed|gtmetrix|ahrefs|semrush|mj12bot|dotbot|bytespider|gptbot|claudebot|anthropic-ai|applebot|yandex|baidu|duckduckbot|sogou|exabot|ia_archiver|whatsapp|telegrambot|slackbot|slack-imgproxy|discordbot|twitterbot|linkedinbot|pinterestbot|pinterest\.com\.bot|skypeuripreview|embedly|iframely|vkshare|redditbot|snap url preview|snapchat.*bot/i;
 
 // Facebook and Instagram in-app browsers are real people. Never treat them as bots,
 // even if a later token happens to look automated. Preview fetchers are checked first.
@@ -131,6 +131,7 @@ export function isSocialInAppBrowser(ua) {
 export function isBotUserAgent(ua) {
   const s = String(ua || "").trim();
   if (!s || s.length < 8) return true;
+  if (QA_UA_RE.test(s)) return true;
   if (PREVIEW_FETCHER_RE.test(s)) return true;
   if (isSocialInAppBrowser(s)) return false;
   return BOT_UA_RE.test(s);

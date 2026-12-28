@@ -93,16 +93,9 @@
 .gen-print-fallback .btn { margin: 0 8px 8px 0; }
 
 @media (max-width: 860px) {
-  .gen-page { padding-bottom: 88px; }
-  .gen-actions #gen-send {
-    position: fixed;
-    left: 12px;
-    right: 12px;
-    bottom: calc(10px + env(safe-area-inset-bottom));
-    z-index: 30;
-    width: auto;
-    min-height: 48px;
-    font-weight: 700;
-    box-shadow: 0 8px 20px rgba(28, 25, 21, 0.18);
-  }
+  .gen-page { padding: 12px 0 32px; }
+  .gen-title { font-size: 1.65rem; line-height: 1.1; margin: 2px 0 6px; }
+  .gen-page .lead { font-size: 0.95rem; line-height: 1.35; margin: 0 0 8px; }
+  .gen-layout { margin-top: 12px; }
+  .gen-actions #gen-send { width: 100%; min-height: 48px; font-weight: 700; }
 }

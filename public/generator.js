@@ -89,7 +89,7 @@
     try {
       var encoded = encodeURIComponent(value);
       if (encoded.length > 3500) return false;
-      document.cookie = name + "=" + encoded + "; Path=/; Max-Age=604800; SameSite=Lax";
+      document.cookie = name + "=" + encoded + "; Path=/; Max-Age=86400; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
       return cookieGet(name) === value;
     } catch (e) {
       return false;
@@ -110,11 +110,27 @@
     return memoryDraft || "";
   }
 
+  function storageWorks(kind) {
+    try {
+      var store = window[kind];
+      var probe = "__kq_probe__";
+      store.setItem(probe, "1");
+      store.removeItem(probe);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function writeStoredDraftRaw(raw) {
     memoryDraft = raw;
-    try { localStorage.setItem(KEY, raw); } catch (e) {}
-    try { sessionStorage.setItem(KEY, raw); } catch (e) {}
-    cookieSet(KEY, raw);
+    var localOk = false;
+    var sessionOk = false;
+    try { localStorage.setItem(KEY, raw); localOk = true; } catch (e) {}
+    try { sessionStorage.setItem(KEY, raw); sessionOk = true; } catch (e) {}
+    if (!localOk && !sessionOk && !storageWorks("localStorage") && !storageWorks("sessionStorage")) {
+      cookieSet(KEY, raw);
+    }
   }
 
   function readDraft() {

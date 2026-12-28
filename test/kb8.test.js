@@ -175,4 +175,73 @@ describe("KB-8 traffic cleanup, Facebook handoff, and referrals", () => {
     assert.match(html, /Copy link/);
     assert.doesNotMatch(html, /free month|reward/i);
   });
+
+  it("does not treat Snapchat or Pinterest in-app browsers as bots, and QA still wins over FBAN", () => {
+    const snap = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Snapchat/12.0.0.0";
+    const pin = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [Pinterest/iOS]";
+    assert.equal(isBotUserAgent(snap), false);
+    assert.equal(isBotUserAgent(pin), false);
+    assert.equal(isBotUserAgent("Pinterestbot/1.0"), true);
+    assert.equal(isBotUserAgent("Mozilla/5.0 (compatible; pinterest.com/bot.html)"), true);
+    assert.equal(isBotUserAgent("Snap URL Preview"), true);
+    const fbQa = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/21E236 [FBAN/FBIOS;FBAV/450.0] KovaQuoteQA";
+    const igQa = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Instagram 300.0 KovaQuoteQA";
+    assert.equal(isBotUserAgent(fbQa), true);
+    assert.equal(isBotUserAgent(igQa), true);
+  });
+
+  it("keeps the first-touch referral cookie when a later body or URL code differs", async () => {
+    await signup("first-ref-kb8@example.com");
+    await signup("second-ref-kb8@example.com");
+    const first = (await sql("SELECT id, referral_code FROM users WHERE email = $1", ["first-ref-kb8@example.com"]))[0];
+    const second = (await sql("SELECT referral_code FROM users WHERE email = $1", ["second-ref-kb8@example.com"]))[0];
+    const res = await signup("later-ref-kb8@example.com", { ref: second.referral_code });
+    assert.equal(res.status, 303);
+    const before = (await sql("SELECT referred_by FROM users WHERE email = $1", ["later-ref-kb8@example.com"]))[0];
+    assert.equal(Number(before.referred_by), Number((await sql("SELECT id FROM users WHERE referral_code = $1", [second.referral_code]))[0].id));
+
+    const kept = await send("/signup", {
+      method: "POST",
+      cookie: "kq_ref=" + first.referral_code,
+      form: {
+        email: "cookie-first-kb8@example.com",
+        password: "correct horse battery",
+        business_name: "Sample Service",
+        ref: second.referral_code,
+      },
+    });
+    assert.equal(kept.status, 303);
+    const row = (await sql("SELECT referred_by FROM users WHERE email = $1", ["cookie-first-kb8@example.com"]))[0];
+    assert.equal(Number(row.referred_by), Number(first.id));
+  });
+
+  it("blocks a cross-site referral dismiss the same way as other POSTs", async () => {
+    const created = await signup("dismiss-kb8@example.com");
+    const cookies = typeof created.headers.getSetCookie === "function" ? created.headers.getSetCookie() : [];
+    const session = cookies.map((c) => c.split(";")[0]).filter((c) => !c.startsWith("kq_generator_draft=")).join("; ");
+    const blocked = await send("/settings/referral-dismiss", {
+      method: "POST",
+      cookie: session,
+      headers: { "sec-fetch-site": "cross-site", origin: "https://evil.example" },
+    });
+    assert.equal(blocked.status, 403);
+    const ok = await send("/settings/referral-dismiss", { method: "POST", cookie: session });
+    assert.equal(ok.status, 200);
+    const flag = (await sql("SELECT referral_prompt_dismissed FROM users WHERE email = $1", ["dismiss-kb8@example.com"]))[0];
+    assert.equal(flag.referral_prompt_dismissed, true);
+  });
+
+  it("does not set a draft cookie when signup did not post a draft, and limits encoded cookie length", async () => {
+    const res = await signup("nodraft-kb8@example.com");
+    const cookies = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
+    assert.equal(cookies.some((c) => c.startsWith("kq_generator_draft=")), false);
+    const { generatorDraftCookie } = await import("../src/lib/referrals.js");
+    const big = JSON.stringify({ v: 1, trade: "plumbing", businessName: "x".repeat(120), items: Array.from({ length: 30 }, () => ({ description: "d".repeat(200), qty: "1", unit: "", price: "1" })), notIncluded: "", depositPercent: "", sample: false });
+    assert.equal(generatorDraftCookie(big, new Request("https://kovaquote.com/signup")), "");
+    const small = JSON.stringify({ v: 1, trade: "plumbing", businessName: "Sample", items: [{ description: "Fix", qty: "1", unit: "", price: "10" }], notIncluded: "", depositPercent: "", sample: false });
+    const cookie = generatorDraftCookie(small, new Request("https://kovaquote.com/signup"));
+    assert.match(cookie, /Max-Age=86400/);
+    assert.match(cookie, /Secure/);
+  });
+
 });
