@@ -1561,7 +1561,19 @@ export function renderIndustryPage(slug) {
   `;
 
   const relatedBand = renderRelatedSeoBand(trade.slug, `Related ${trade.name.toLowerCase()} guides and templates`);
-  const fullBodyHtml = relatedBand ? bodyHtml + relatedBand : bodyHtml;
+  const INDUSTRY_CALCULATOR = {
+    "pressure-washing": ["pressure-washing", "pressure washing"],
+    cleaning: ["house-cleaning", "house cleaning"],
+    landscaping: ["lawn-care", "lawn care"],
+    painting: ["painting", "painting"],
+    handyman: ["handyman", "handyman"],
+    "window-gutter": ["window-cleaning", "window cleaning"],
+  };
+  const calc = INDUSTRY_CALCULATOR[trade.slug];
+  const calcBand = calc
+    ? `<section class="band band-paper"><div class="container"><p class="calc-link-note">Want to run the numbers? Use the free <a href="/calculators/${calc[0]}">${calc[1]} pricing calculator</a>.</p></div></section>`
+    : "";
+  const fullBodyHtml = bodyHtml + relatedBand + calcBand;
 
   return marketingShell({
     title: trade.metaTitle,

@@ -182,6 +182,30 @@ function seoCloseBand(heading, generatorLink = "/free-quote-generator") {
   `;
 }
 
+
+const CALCULATOR_FROM_SEO = {
+  "/guides/how-to-price-pressure-washing-jobs": ["pressure-washing", "pressure washing"],
+  "/guides/how-to-price-house-cleaning-jobs": ["house-cleaning", "house cleaning"],
+  "/guides/how-to-price-painting-jobs": ["painting", "painting"],
+  "/guides/how-to-price-handyman-jobs": ["handyman", "handyman"],
+  "/guides/how-to-price-window-cleaning-jobs": ["window-cleaning", "window cleaning"],
+  "/templates/pressure-washing-invoice": ["pressure-washing", "pressure washing"],
+  "/templates/house-cleaning-invoice": ["house-cleaning", "house cleaning"],
+  "/templates/lawn-care-invoice": ["lawn-care", "lawn care"],
+  "/templates/painting-invoice": ["painting", "painting"],
+  "/templates/handyman-invoice": ["handyman", "handyman"],
+  "/templates/window-cleaning-estimate": ["window-cleaning", "window cleaning"],
+  "/templates/window-cleaning-invoice": ["window-cleaning", "window cleaning"],
+};
+
+function calculatorCallout(pathname) {
+  const match = CALCULATOR_FROM_SEO[pathname];
+  if (!match) return "";
+  const [slug, name] = match;
+  const campaign = pathname.split("/").pop();
+  return `<p class="calc-link-note">Want to run the numbers? Use the free <a href="/calculators/${slug}?utm_source=site&amp;utm_medium=calculator-link&amp;utm_campaign=${campaign}">${name} pricing calculator</a>.</p>`;
+}
+
 export function renderSeoPage(pathname) {
   const page = SEO_PAGES_BY_PATH.get(pathname);
   if (!page) return null;
@@ -212,6 +236,7 @@ export function renderSeoPage(pathname) {
       <div class="container">
         <article class="seo-article prose-wide">
           ${articleHtml}
+          ${calculatorCallout(page.path)}
         </article>
       </div>
     </section>
@@ -300,6 +325,7 @@ export function renderGuidesIndexPage() {
           <a class="btn btn-primary" href="/free-quote-generator">Try the free quote generator</a>
           <a class="link-underlined" href="/templates">Browse templates</a>
         </div>
+        <p class="calc-link-note">Want to run the numbers? Use the <a href="/calculators">free pricing calculators</a>.</p>
       </div>
     </section>
 
@@ -371,6 +397,7 @@ export function renderTemplatesIndexPage() {
           <a class="btn btn-primary" href="/free-quote-generator">Open the free quote generator</a>
           <a class="link-underlined" href="/quote-templates">All trade quote templates</a>
         </div>
+        <p class="calc-link-note">Want to run the numbers? Use the <a href="/calculators">free pricing calculators</a>.</p>
       </div>
     </section>
 

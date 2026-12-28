@@ -67,9 +67,9 @@ export function isInternalHost(hostname) {
 export function seoStepFromPath(pathname) {
   const p = String(pathname || "").split("?")[0].split("#")[0].replace(/\/+$/, "");
   if (!p) return "";
-  const m = p.match(/^\/(guides|templates|compare|industries|quote-templates)\/([a-z0-9-]+)$/i);
+  const m = p.match(/^\/(guides|templates|compare|industries|quote-templates|calculators)\/([a-z0-9-]+)$/i);
   if (m) return `${m[1].toLowerCase()}:${m[2].toLowerCase()}`;
-  if (p === "/guides" || p === "/templates" || p === "/quote-templates" || p === "/switch") {
+  if (p === "/guides" || p === "/templates" || p === "/quote-templates" || p === "/calculators" || p === "/switch") {
     return p.slice(1);
   }
   return "";

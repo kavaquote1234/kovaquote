@@ -7,6 +7,7 @@ import { canonicalBaseUrl, loginDelayMs, shareBaseUrl, isDevResetVisible } from 
 import { INDEXNOW_KEY_PATH, INDEXNOW_KEY } from "./indexnow.js";
 import { QUOTE_TEMPLATE_SLUGS } from "../views/marketing/quoteTemplates.js";
 import { renderFreeQuoteGeneratorPage } from "../views/marketing/quoteGenerator.js";
+import { renderCalculatorsHubPage, renderCalculatorPage, CALCULATOR_SLUGS } from "../views/marketing/calculators.js";
 import {
   applyStripeEvent,
   billingConfigured,
@@ -189,6 +190,9 @@ function serveStatic(pathname) {
     pathname === "/app.js" ||
     pathname === "/generator.js" ||
     pathname === "/generator.css" ||
+    pathname === "/calculators.js" ||
+    pathname === "/calculators.css" ||
+    pathname === "/calculator-math.js" ||
     pathname === "/analytics.js" ||
     pathname === "/owner.js" ||
     pathname === "/owner.css" ||
@@ -399,6 +403,13 @@ Allow: /templates
 Allow: /compare
 Allow: /about
 Allow: /quote-templates
+Allow: /calculators
+Allow: /calculators/pressure-washing
+Allow: /calculators/house-cleaning
+Allow: /calculators/lawn-care
+Allow: /calculators/painting
+Allow: /calculators/handyman
+Allow: /calculators/window-cleaning
 Allow: /contact
 Allow: /security
 Allow: /status
@@ -470,6 +481,13 @@ function sitemapXml() {
     "/quote-templates/handyman",
     "/quote-templates/cleaning",
     "/quote-templates/tree-service",
+    "/calculators",
+    "/calculators/pressure-washing",
+    "/calculators/house-cleaning",
+    "/calculators/lawn-care",
+    "/calculators/painting",
+    "/calculators/handyman",
+    "/calculators/window-cleaning",
     "/free-quote-generator",
     "/free-quote-generator/plumbing",
     "/free-quote-generator/electrical",
@@ -928,6 +946,23 @@ async function dispatchRequest(request) {
     }
     if (method === "GET" && pathname === "/contact") {
       return applyHeaders(html(renderContactPage()), request);
+    }
+    if (method === "GET" && /^\/calculators\/.+\/$/.test(pathname)) {
+      const clean = pathname.replace(/\/+$/, "");
+      return applyHeaders(new Response(null, { status: 308, headers: { location: clean + url.search } }), request);
+    }
+    if (method === "GET" && pathname === "/calculators/") {
+      return applyHeaders(new Response(null, { status: 308, headers: { location: "/calculators" + url.search } }), request);
+    }
+    if (method === "GET" && pathname === "/calculators") {
+      return applyHeaders(html(renderCalculatorsHubPage()), request);
+    }
+    const calcMatch = pathname.match(/^\/calculators\/([a-z-]+)$/);
+    if (method === "GET" && calcMatch) {
+      if (!CALCULATOR_SLUGS.includes(calcMatch[1])) {
+        return applyHeaders(html(renderNotFoundPage(), 404), request);
+      }
+      return applyHeaders(html(renderCalculatorPage(calcMatch[1])), request);
     }
     if (method === "GET" && pathname === "/free-quote-generator") {
       return applyHeaders(html(renderFreeQuoteGeneratorPage({ loggedIn: Boolean(user) })), request);

@@ -67,9 +67,9 @@
 
   function seoStepFromPath(pathname) {
     var clean = String(pathname || "").split("?")[0].split("#")[0].replace(/\/+$/, "");
-    var m = clean.match(/^\/(guides|templates|compare|industries|quote-templates)\/([a-z0-9-]+)$/i);
+    var m = clean.match(/^\/(guides|templates|compare|industries|quote-templates|calculators)\/([a-z0-9-]+)$/i);
     if (m) return m[1].toLowerCase() + ":" + m[2].toLowerCase();
-    if (clean === "/guides" || clean === "/templates" || clean === "/quote-templates" || clean === "/switch") {
+    if (clean === "/guides" || clean === "/templates" || clean === "/quote-templates" || clean === "/calculators" || clean === "/switch") {
       return clean.slice(1);
     }
     return "";

@@ -188,6 +188,7 @@ export function marketingShell({
             <li><a class="footer-link" href="/industries/landscaping">Landscaping</a></li>
             <li><a class="footer-link" href="/industries/cleaning">Cleaning</a></li>
             <li><a class="footer-link" href="/guides">Guides</a></li>
+            <li><a class="footer-link" href="/calculators">Calculators</a></li>
             <li><a class="footer-link" href="/templates">Templates</a></li>
             <li><a class="footer-link" href="/compare/jobber">Compare Jobber</a></li>
             <li><a class="footer-link" href="/compare/joist">Compare Joist</a></li>

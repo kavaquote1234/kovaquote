@@ -36,6 +36,14 @@ export function sampleLinesForTemplate(tpl) {
     });
 }
 
+const CALCULATOR_FOR_GENERATOR = {
+  "pressure-washing": "pressure-washing",
+  cleaning: "house-cleaning",
+  landscaping: "lawn-care",
+  painting: "painting",
+  handyman: "handyman",
+};
+
 export function renderFreeQuoteGeneratorPage({ trade = "", loggedIn = false } = {}) {
   const selected = trade && findQuoteTemplate(trade) ? trade : "plumbing";
   const tpl = findQuoteTemplate(selected);
@@ -68,6 +76,7 @@ export function renderFreeQuoteGeneratorPage({ trade = "", loggedIn = false } = 
     '<p class="eyebrow">No signup needed</p>',
     '<h1 class="display-h1 gen-title">' + escapeHtml(trade ? "Free " + tpl.trade + " quote generator" : "Free quote generator") + '</h1>',
     '<p class="lead">Build a quote on this page, preview what your client would see, and print it. Starting line items are sample / example data from the KovaQuote quote templates. Change them to match your job.</p>',
+    (CALCULATOR_FOR_GENERATOR[selected] && trade ? '<p class="calc-link-note">Need a price first? Try the <a href="/calculators/' + CALCULATOR_FOR_GENERATOR[selected] + '">pricing calculator</a>.</p>' : ''),
     '<div class="gen-layout">',
     '<form class="gen-editor" id="gen-form" autocomplete="off">',
     '<div class="field"><label for="gen-trade">Trade</label><select id="gen-trade" name="trade">' + options + '</select></div>',

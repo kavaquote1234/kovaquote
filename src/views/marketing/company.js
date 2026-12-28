@@ -361,6 +361,25 @@ export function renderQuoteTemplatePage(slug) {
     </section>
 
     ${renderRelatedSeoBand(tpl.slug, `Related ${tpl.trade.toLowerCase()} guides and templates`)}
+    ${({
+      "pressure-washing": ["pressure-washing", "pressure washing"],
+      cleaning: ["house-cleaning", "house cleaning"],
+      landscaping: ["lawn-care", "lawn care"],
+      painting: ["painting", "painting"],
+      handyman: ["handyman", "handyman"],
+    })[tpl.slug] ? `<section class="band band-paper qt-no-print"><div class="container"><p class="calc-link-note">Want to run the numbers? Use the free <a href="/calculators/${({
+      "pressure-washing": "pressure-washing",
+      cleaning: "house-cleaning",
+      landscaping: "lawn-care",
+      painting: "painting",
+      handyman: "handyman",
+    })[tpl.slug]}">${({
+      "pressure-washing": "pressure washing",
+      cleaning: "house cleaning",
+      landscaping: "lawn care",
+      painting: "painting",
+      handyman: "handyman",
+    })[tpl.slug]} pricing calculator</a>.</p></div></section>` : ""}
 
     <section class="band band-raised qt-no-print" aria-labelledby="qt-more-heading">
       <div class="container">
