@@ -100,8 +100,8 @@ function taskRow(n) {
   return '<div class="calc-task" data-task-row="' + n + '">' +
     field("hm-task-" + n + "-name", "Task", { text: true, maxlength: 80 }) +
     '<div class="calc-task-nums">' +
-    field("hm-task-" + n + "-qty", "Quantity", { value: "1" }) +
-    field("hm-task-" + n + "-price", "Your price per task", { placeholder: "Your price" }) +
+    field("hm-task-" + n + "-qty", "Quantity (each)", { value: "1" }) +
+    field("hm-task-" + n + "-price", "Your price per task ($ each)", { placeholder: "Your price" }) +
     "</div>" +
     '<button type="button" class="btn btn-secondary calc-remove-task" data-remove-task>Remove</button>' +
     "</div>";
@@ -110,86 +110,86 @@ function taskRow(n) {
 function formHtml(slug) {
   if (slug === "pressure-washing") {
     return "<h2>Surfaces</h2>" +
-      field("pw-driveway-area", "Driveway area", { value: "0" }) +
-      field("pw-driveway-rate", "Your driveway rate", { placeholder: "Your rate" }) +
-      field("pw-walks-area", "Walkways, patio, and porch area", { value: "0" }) +
-      field("pw-walks-rate", "Your rate for walkways, patio, and porch", { placeholder: "Your rate" }) +
+      field("pw-driveway-area", "Driveway area (sq ft)", { value: "0" }) +
+      field("pw-driveway-rate", "Your driveway rate ($ per sq ft)", { placeholder: "Your rate" }) +
+      field("pw-walks-area", "Walkways, patio, and porch area (sq ft)", { value: "0" }) +
+      field("pw-walks-rate", "Your rate for walkways, patio, and porch ($ per sq ft)", { placeholder: "Your rate" }) +
+      field("pw-minimum", "Your minimum charge (optional) ($)", { placeholder: "Your minimum" }) +
       more(
-        field("pw-siding-area", "Siding or house wash area", { value: "0" }) +
-        field("pw-siding-rate", "Your siding or house wash rate", { placeholder: "Your rate" }) +
-        field("pw-fence-area", "Fence or deck area", { value: "0" }) +
-        field("pw-fence-rate", "Your fence or deck rate", { placeholder: "Your rate" }) +
+        field("pw-siding-area", "Siding or house wash area (sq ft)", { value: "0" }) +
+        field("pw-siding-rate", "Your siding or house wash rate ($ per sq ft)", { placeholder: "Your rate" }) +
+        field("pw-fence-area", "Fence or deck area (sq ft)", { value: "0" }) +
+        field("pw-fence-rate", "Your fence or deck rate ($ per sq ft)", { placeholder: "Your rate" }) +
         field("pw-other-name", "Other surface name (optional)", { text: true, maxlength: 60 }) +
-        field("pw-other-area", "Other surface area", { value: "0" }) +
-        field("pw-other-rate", "Your rate for the other surface", { placeholder: "Your rate" }) +
+        field("pw-other-area", "Other surface area (sq ft)", { value: "0" }) +
+        field("pw-other-rate", "Your rate for the other surface ($ per sq ft)", { placeholder: "Your rate" }) +
         "<h2>Add-ons</h2>" +
-        field("pw-stain-qty", "Oil or rust stain treatment: number of areas", { value: "0", whole: true }) +
-        field("pw-stain-price", "Your price per stain treatment area", { placeholder: "Your rate" }) +
-        field("pw-seal-area", "Sealing: area", { value: "0" }) +
-        field("pw-seal-rate", "Your sealing rate", { placeholder: "Your rate" }) +
-        field("pw-gutter-ft", "Gutter brightening: linear feet", { value: "0" }) +
-        field("pw-gutter-rate", "Your gutter brightening rate", { placeholder: "Your rate" }) +
+        field("pw-stain-qty", "Oil or rust stain treatment: number of areas (areas)", { value: "0", whole: true }) +
+        field("pw-stain-price", "Your price per stain treatment area ($ per area)", { placeholder: "Your rate" }) +
+        field("pw-seal-area", "Sealing: area (sq ft)", { value: "0" }) +
+        field("pw-seal-rate", "Your sealing rate ($ per sq ft)", { placeholder: "Your rate" }) +
+        field("pw-gutter-ft", "Gutter brightening: linear feet (linear ft)", { value: "0" }) +
+        field("pw-gutter-rate", "Your gutter brightening rate ($ per linear ft)", { placeholder: "Your rate" }) +
         field("pw-addon-name", "Other add-on name (optional)", { text: true, maxlength: 60 }) +
-        field("pw-addon-qty", "Other add-on quantity", { value: "0" }) +
-        field("pw-addon-price", "Your price per other add-on", { placeholder: "Your rate" })
-      ) +
-      field("pw-minimum", "Your minimum charge (optional)", { placeholder: "Your minimum" });
+        field("pw-addon-qty", "Other add-on quantity (each)", { value: "0" }) +
+        field("pw-addon-price", "Your price per other add-on ($ each)", { placeholder: "Your rate" })
+      );
   }
   if (slug === "house-cleaning") {
     return field("hc-type", "Type of clean", { type: "select", value: "Standard clean", options: ["Standard clean", "Deep clean", "Move-in or move-out clean", "Post-construction clean"] }) +
-      field("hc-hours", "Hours per cleaner for one visit", { value: "0", help: "Include setup and packing up." }) +
-      field("hc-cleaners", "Number of cleaners", { value: "1", whole: true }) +
-      field("hc-labor-rate", "Your labor rate per hour", { placeholder: "Your rate" }) +
-      field("hc-visits", "Number of visits", { value: "1", whole: true, help: "Use 1 for a one-time clean. For recurring cleans, enter how many visits the estimate covers." }) +
+      field("hc-hours", "Hours per cleaner for one visit (hours)", { value: "0", help: "Include setup and packing up." }) +
+      field("hc-cleaners", "Number of cleaners (cleaners)", { value: "1", whole: true }) +
+      field("hc-labor-rate", "Your labor rate per hour ($ per hour)", { placeholder: "Your rate" }) +
+      field("hc-visits", "Number of visits (visits)", { value: "1", whole: true, help: "Use 1 for a one-time clean. For recurring cleans, enter how many visits the estimate covers." }) +
       more(
-        field("hc-overhead-rate", "Your overhead per hour (optional)", { placeholder: "Your rate", help: "Your monthly overhead divided by the hours you expect to bill in a month." }) +
-        field("hc-supplies", "Supplies and travel per visit (optional)", { placeholder: "Your cost" }) +
-        field("hc-oven-qty", "Inside oven: quantity", { value: "0", whole: true }) +
-        field("hc-oven-price", "Your price for inside the oven", { placeholder: "Your rate" }) +
-        field("hc-fridge-qty", "Inside refrigerator: quantity", { value: "0", whole: true }) +
-        field("hc-fridge-price", "Your price for inside the refrigerator", { placeholder: "Your rate" }) +
-        field("hc-windows-qty", "Interior windows: quantity", { value: "0", whole: true }) +
-        field("hc-windows-price", "Your price per interior window", { placeholder: "Your rate" }) +
-        field("hc-cabinets-qty", "Inside cabinets: quantity", { value: "0", whole: true }) +
-        field("hc-cabinets-price", "Your price for inside cabinets", { placeholder: "Your rate" }) +
-        field("hc-laundry-qty", "Laundry: quantity", { value: "0", whole: true }) +
-        field("hc-laundry-price", "Your price per load of laundry", { placeholder: "Your rate" }) +
+        field("hc-overhead-rate", "Your overhead per hour (optional) ($ per hour)", { placeholder: "Your rate", help: "Your monthly overhead divided by the hours you expect to bill in a month." }) +
+        field("hc-supplies", "Supplies and travel per visit (optional) ($ per visit)", { placeholder: "Your cost" }) +
+        field("hc-oven-qty", "Inside oven: quantity (each)", { value: "0", whole: true }) +
+        field("hc-oven-price", "Your price for inside the oven ($ each)", { placeholder: "Your rate" }) +
+        field("hc-fridge-qty", "Inside refrigerator: quantity (each)", { value: "0", whole: true }) +
+        field("hc-fridge-price", "Your price for inside the refrigerator ($ each)", { placeholder: "Your rate" }) +
+        field("hc-windows-qty", "Interior windows: quantity (windows)", { value: "0", whole: true }) +
+        field("hc-windows-price", "Your price per interior window ($ per window)", { placeholder: "Your rate" }) +
+        field("hc-cabinets-qty", "Inside cabinets: quantity (each)", { value: "0", whole: true }) +
+        field("hc-cabinets-price", "Your price for inside cabinets ($ each)", { placeholder: "Your rate" }) +
+        field("hc-laundry-qty", "Laundry: quantity (loads)", { value: "0", whole: true }) +
+        field("hc-laundry-price", "Your price per load of laundry ($ per load)", { placeholder: "Your rate" }) +
         field("hc-addon-name", "Other add-on name (optional)", { text: true, maxlength: 60 }) +
-        field("hc-addon-qty", "Other add-on quantity", { value: "0" }) +
-        field("hc-addon-price", "Your price per other add-on", { placeholder: "Your rate" }) +
-        field("hc-minimum", "Your minimum charge per visit (optional)", { placeholder: "Your minimum", help: "Checked against the cleaning itself, before add-ons." })
+        field("hc-addon-qty", "Other add-on quantity (each)", { value: "0" }) +
+        field("hc-addon-price", "Your price per other add-on ($ each)", { placeholder: "Your rate" }) +
+        field("hc-minimum", "Your minimum charge per visit (optional) ($ per visit)", { placeholder: "Your minimum", help: "Checked against the cleaning itself, before add-ons." })
       );
   }
   if (slug === "lawn-care") {
-    return field("lc-mow-visits", "Mowing: number of visits", { value: "1", whole: true, help: "Set to 0 if this estimate has no mowing." }) +
-      field("lc-mow-price", "Your price per mowing visit", { placeholder: "Your price", help: "If your mowing price already includes edging and blowing, leave those at 0." }) +
+    return field("lc-mow-visits", "Mowing: number of visits (visits)", { value: "1", whole: true, help: "Set to 0 if this estimate has no mowing." }) +
+      field("lc-mow-price", "Your price per mowing visit ($ per visit)", { placeholder: "Your price", help: "If your mowing price already includes edging and blowing, leave those at 0." }) +
+      field("lc-minimum", "Your minimum charge (optional) ($)", { placeholder: "Your minimum", help: "Checked against the whole estimate." }) +
       more(
-        field("lc-edge-qty", "Edging and trimming: quantity", { value: "0", whole: true }) +
-        field("lc-edge-price", "Your price for edging and trimming", { placeholder: "Your price" }) +
-        field("lc-blow-qty", "Blowing clippings off hard surfaces: quantity", { value: "0", whole: true }) +
-        field("lc-blow-price", "Your price for blowing clippings", { placeholder: "Your price" }) +
-        field("lc-leaf-qty", "Leaf cleanup: quantity", { value: "0", whole: true }) +
-        field("lc-leaf-price", "Your price per leaf cleanup", { placeholder: "Your price" }) +
-        field("lc-seasonal-qty", "Seasonal cleanup: quantity", { value: "0", whole: true }) +
-        field("lc-seasonal-price", "Your price per seasonal cleanup", { placeholder: "Your price" }) +
-        field("lc-hedge-qty", "Hedge trimming: quantity", { value: "0", whole: true }) +
-        field("lc-hedge-price", "Your price per hedge trimming", { placeholder: "Your price" }) +
-        field("lc-treatment-qty", "Fertilizer or weed treatment: quantity", { value: "0", whole: true }) +
-        field("lc-treatment-price", "Your price per treatment", { placeholder: "Your price" }) +
+        field("lc-edge-qty", "Edging and trimming: quantity (visits)", { value: "0", whole: true }) +
+        field("lc-edge-price", "Your price for edging and trimming ($ per visit)", { placeholder: "Your price" }) +
+        field("lc-blow-qty", "Blowing clippings off hard surfaces: quantity (visits)", { value: "0", whole: true }) +
+        field("lc-blow-price", "Your price for blowing clippings ($ per visit)", { placeholder: "Your price" }) +
+        field("lc-leaf-qty", "Leaf cleanup: quantity (visits)", { value: "0", whole: true }) +
+        field("lc-leaf-price", "Your price per leaf cleanup ($ per visit)", { placeholder: "Your price" }) +
+        field("lc-seasonal-qty", "Seasonal cleanup: quantity (each)", { value: "0", whole: true }) +
+        field("lc-seasonal-price", "Your price per seasonal cleanup ($ each)", { placeholder: "Your price" }) +
+        field("lc-hedge-qty", "Hedge trimming: quantity (each)", { value: "0", whole: true }) +
+        field("lc-hedge-price", "Your price per hedge trimming ($ each)", { placeholder: "Your price" }) +
+        field("lc-treatment-qty", "Fertilizer or weed treatment: quantity (applications)", { value: "0", whole: true }) +
+        field("lc-treatment-price", "Your price per treatment ($ per application)", { placeholder: "Your price" }) +
         field("lc-other-name", "Other service name (optional)", { text: true, maxlength: 60 }) +
-        field("lc-other-qty", "Other service quantity", { value: "0" }) +
-        field("lc-other-price", "Your price per other service", { placeholder: "Your price" })
-      ) +
-      field("lc-minimum", "Your minimum charge (optional)", { placeholder: "Your minimum", help: "Checked against the whole estimate." });
+        field("lc-other-qty", "Other service quantity (each)", { value: "0" }) +
+        field("lc-other-price", "Your price per other service ($ each)", { placeholder: "Your price" })
+      );
   }
   if (slug === "painting") {
-    return field("pt-prep-hours", "Prep hours (all workers)", { value: "0", help: "Cleaning, sanding, patching, caulking, priming, and covering floors and furniture." }) +
-      field("pt-paint-hours", "Painting hours (all workers)", { value: "0", help: "Include every coat and cleanup. Count each worker's hours." }) +
-      field("pt-labor-rate", "Your labor rate per hour", { placeholder: "Your rate" }) +
+    return field("pt-prep-hours", "Prep hours (all workers) (hours)", { value: "0", help: "Cleaning, sanding, patching, caulking, priming, and covering floors and furniture." }) +
+      field("pt-paint-hours", "Painting hours (all workers) (hours)", { value: "0", help: "Include every coat and cleanup. Count each worker's hours." }) +
+      field("pt-labor-rate", "Your labor rate per hour ($ per hour)", { placeholder: "Your rate" }) +
       more(
-        field("pt-overhead-rate", "Your overhead per hour (optional)", { placeholder: "Your rate", help: "Your monthly overhead divided by the hours you expect to bill in a month." }) +
-        field("pt-materials", "Paint and materials cost (optional)", { placeholder: "Your cost", help: "Paint, primer, caulk, filler, tape, plastic, rollers, brushes, and sandpaper, at the prices you pay." }) +
-        field("pt-margin", "Margin (optional)", { value: "0", help: "Added on top of materials, labor, and overhead. Leave at 0 if you don't add one." }) +
+        field("pt-overhead-rate", "Your overhead per hour (optional) ($ per hour)", { placeholder: "Your rate", help: "Your monthly overhead divided by the hours you expect to bill in a month." }) +
+        field("pt-materials", "Paint and materials cost (optional) ($)", { placeholder: "Your cost", help: "Paint, primer, caulk, filler, tape, plastic, rollers, brushes, and sandpaper, at the prices you pay." }) +
+        field("pt-margin", "Margin (optional) (%)", { value: "0", help: "Added on top of materials, labor, and overhead. Leave at 0 if you don't add one." }) +
         field("pt-margin-separate", "Show margin as its own line on the quote", { type: "checkbox", help: "If unchecked, margin is spread across the labor lines so the quote total stays the same." })
       );
   }
@@ -200,36 +200,36 @@ function formHtml(slug) {
       "</fieldset>" +
       '<div data-hm-flat><div id="hm-tasks">' + taskRow(1) + taskRow(2) + taskRow(3) + '</div><button type="button" class="btn btn-secondary" id="hm-add-task">Add task</button></div>' +
       '<div data-hm-hourly hidden>' +
-      field("hm-hours", "Hours on the job (all workers)", { value: "0", help: "Include setup and cleanup. Count each worker's hours." }) +
-      field("hm-hourly-rate", "Your hourly rate", { placeholder: "Your rate", help: "Include overhead in your hourly rate if you want it covered." }) +
+      field("hm-hours", "Hours on the job (all workers) (hours)", { value: "0", help: "Include setup and cleanup. Count each worker's hours." }) +
+      field("hm-hourly-rate", "Your hourly rate ($ per hour)", { placeholder: "Your rate", help: "Include overhead in your hourly rate if you want it covered." }) +
       "</div>" +
-      field("hm-trip", "Trip or service call fee (optional)", { placeholder: "Your fee" }) +
+      field("hm-trip", "Trip or service call fee (optional) ($)", { placeholder: "Your fee" }) +
       more(
-        field("hm-materials", "Materials (optional)", { placeholder: "Your cost", help: "Parts and supplies you provide, at the prices you pay." }) +
-        field("hm-minimum", "Your minimum charge (optional)", { placeholder: "Your minimum", help: "Checked against the whole job, including the trip fee and materials." })
+        field("hm-materials", "Materials (optional) ($)", { placeholder: "Your cost", help: "Parts and supplies you provide, at the prices you pay." }) +
+        field("hm-minimum", "Your minimum charge (optional) ($)", { placeholder: "Your minimum", help: "Checked against the whole job, including the trip fee and materials." })
       );
   }
   return '<fieldset class="calc-mode"><legend>I count by</legend>' +
     '<label><input type="radio" name="wc-unit" value="panes" checked> Panes</label>' +
     '<label><input type="radio" name="wc-unit" value="windows"> Windows</label>' +
     "</fieldset>" +
-    field("wc-exterior-count", "Exterior count", { value: "0", whole: true }) +
-    field("wc-exterior-rate", "Your exterior rate", { placeholder: "Your rate" }) +
-    field("wc-interior-count", "Interior count", { value: "0", whole: true }) +
-    field("wc-interior-rate", "Your interior rate", { placeholder: "Your rate" }) +
+    field("wc-exterior-count", "Exterior count (panes or windows)", { value: "0", whole: true }) +
+    field("wc-exterior-rate", "Your exterior rate ($ per pane or window)", { placeholder: "Your rate" }) +
+    field("wc-interior-count", "Interior count (panes or windows)", { value: "0", whole: true }) +
+    field("wc-interior-rate", "Your interior rate ($ per pane or window)", { placeholder: "Your rate" }) +
     more(
-      field("wc-hard-count", "Hard-to-reach count (second story, over roofs or decks)", { value: "0", whole: true, help: "Count these in the exterior or interior count too. This adds your extra charge on top." }) +
-      field("wc-hard-rate", "Your extra charge per hard-to-reach pane or window", { placeholder: "Your rate" }) +
-      field("wc-screens-qty", "Screens: quantity", { value: "0", whole: true }) +
-      field("wc-screens-price", "Your price per screen", { placeholder: "Your price" }) +
-      field("wc-tracks-qty", "Tracks and sills: quantity", { value: "0", whole: true }) +
-      field("wc-tracks-price", "Your price per window for tracks and sills", { placeholder: "Your price" }) +
-      field("wc-stain-qty", "Hard water stain removal: quantity", { value: "0", whole: true }) +
-      field("wc-stain-price", "Your price per pane or window for hard water stain removal", { placeholder: "Your price" }) +
+      field("wc-hard-count", "Hard-to-reach count (second story, over roofs or decks) (panes or windows)", { value: "0", whole: true, help: "Count these in the exterior or interior count too. This adds your extra charge on top." }) +
+      field("wc-hard-rate", "Your extra charge per hard-to-reach pane or window ($ per pane or window)", { placeholder: "Your rate" }) +
+      field("wc-screens-qty", "Screens: quantity (screens)", { value: "0", whole: true }) +
+      field("wc-screens-price", "Your price per screen ($ per screen)", { placeholder: "Your price" }) +
+      field("wc-tracks-qty", "Tracks and sills: quantity (windows)", { value: "0", whole: true }) +
+      field("wc-tracks-price", "Your price per window for tracks and sills ($ per window)", { placeholder: "Your price" }) +
+      field("wc-stain-qty", "Hard water stain removal: quantity (panes or windows)", { value: "0", whole: true }) +
+      field("wc-stain-price", "Your price per pane or window for hard water stain removal ($ per pane or window)", { placeholder: "Your price" }) +
       field("wc-other-name", "Other extra name (optional)", { text: true, maxlength: 60 }) +
-      field("wc-other-qty", "Other extra quantity", { value: "0" }) +
-      field("wc-other-price", "Your price per other extra", { placeholder: "Your price" }) +
-      field("wc-minimum", "Your minimum charge (optional)", { placeholder: "Your minimum", help: "Checked against the whole job." })
+      field("wc-other-qty", "Other extra quantity (each)", { value: "0" }) +
+      field("wc-other-price", "Your price per other extra ($ each)", { placeholder: "Your price" }) +
+      field("wc-minimum", "Your minimum charge (optional) ($)", { placeholder: "Your minimum", help: "Checked against the whole job." })
     );
 }
 

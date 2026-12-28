@@ -56,3 +56,11 @@
   .calc-task-nums { grid-template-columns: minmax(0, 1fr); }
   .calc-form, .calc-result-wrap { padding: 14px; }
 }
+
+.calc-page h1, .calc-hero h1, .calc-page h2, .calc-prose h2, .calc-card h2, .calc-form h2, .calc-result-wrap h2, .calc-more h2 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.02em;
+}
+.calc-page h1 { font-size: clamp(2.1rem, 6vw, 3.4rem); line-height: 1.02; }
+.calc-prose h2, .calc-card h2 { line-height: 1.05; }

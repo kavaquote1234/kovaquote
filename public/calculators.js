@@ -382,8 +382,8 @@ function start(root) {
     row.innerHTML =
       '<div class="field calc-field"><label for="hm-task-' + n + '-name">Task</label><input id="hm-task-' + n + '-name" name="hm-task-' + n + '-name" type="text" maxlength="80" autocomplete="off" aria-describedby="hm-task-' + n + '-name-error"><p class="calc-error" id="hm-task-' + n + '-name-error" hidden></p></div>' +
       '<div class="calc-task-nums">' +
-      '<div class="field calc-field"><label for="hm-task-' + n + '-qty">Quantity</label><input id="hm-task-' + n + '-qty" name="hm-task-' + n + '-qty" type="text" inputmode="decimal" value="1" autocomplete="off" aria-describedby="hm-task-' + n + '-qty-error"><p class="calc-error" id="hm-task-' + n + '-qty-error" hidden></p></div>' +
-      '<div class="field calc-field"><label for="hm-task-' + n + '-price">Your price per task</label><input id="hm-task-' + n + '-price" name="hm-task-' + n + '-price" type="text" inputmode="decimal" placeholder="Your price" autocomplete="off" aria-describedby="hm-task-' + n + '-price-error"><p class="calc-error" id="hm-task-' + n + '-price-error" hidden></p></div>' +
+      '<div class="field calc-field"><label for="hm-task-' + n + '-qty">Quantity (each)</label><input id="hm-task-' + n + '-qty" name="hm-task-' + n + '-qty" type="text" inputmode="decimal" value="1" autocomplete="off" aria-describedby="hm-task-' + n + '-qty-error"><p class="calc-error" id="hm-task-' + n + '-qty-error" hidden></p></div>' +
+      '<div class="field calc-field"><label for="hm-task-' + n + '-price">Your price per task ($ each)</label><input id="hm-task-' + n + '-price" name="hm-task-' + n + '-price" type="text" inputmode="decimal" placeholder="Your price" autocomplete="off" aria-describedby="hm-task-' + n + '-price-error"><p class="calc-error" id="hm-task-' + n + '-price-error" hidden></p></div>' +
       "</div>" +
       '<button type="button" class="btn btn-secondary calc-remove-task" data-remove-task>Remove</button>';
     wrap.appendChild(row);

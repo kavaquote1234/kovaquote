@@ -392,7 +392,7 @@ function renderInvoicingFeature(base) {
 function renderPaymentsFeature(base) {
   const invoicePic = screenPicture({
     name: "invoice",
-    alt: "KovaQuote invoice displaying Venmo handle @northsidecare with Copy button and direct payment instructions",
+    alt: "KovaQuote invoice with direct payment instructions and a kovaquote.com payment link",
     eager: true,
     className: "feat-shot-img",
   });
