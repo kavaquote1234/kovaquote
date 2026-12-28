@@ -26,13 +26,13 @@ async function main() {
   // so a dry run against a local server still validates the real URL list.
   const keyLocation = base + "/" + INDEXNOW_KEY + ".txt";
 
-  const keyRes = await fetch(keyLocation);
+  const keyRes = await fetch(keyLocation, { headers: { "user-agent": "KovaQuoteQA/1.0", "x-kovaquote-qa": "1" } });
   const keyBody = (await keyRes.text()).trim();
   if (!keyRes.ok || keyBody !== INDEXNOW_KEY) {
     throw new Error("IndexNow key file check failed at " + keyLocation + " (status " + keyRes.status + "). Deploy the key route first.");
   }
 
-  const smRes = await fetch(sitemapUrl);
+  const smRes = await fetch(sitemapUrl, { headers: { "user-agent": "KovaQuoteQA/1.0", "x-kovaquote-qa": "1" } });
   if (!smRes.ok) throw new Error("Could not fetch sitemap " + sitemapUrl + " (status " + smRes.status + ")");
   const xml = await smRes.text();
   const allLocs = [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map((m) => decodeXml(m[1]));

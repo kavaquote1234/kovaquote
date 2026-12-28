@@ -87,3 +87,22 @@
   body.gen-printing .gen-preview { box-shadow: none; border: 0; }
   .public-built-with { display: none !important; }
 }
+
+.gen-print-fallback { margin-top: 12px; padding: 12px; border: 1px solid #d9d3c7; border-radius: 12px; background: #fbf7f0; }
+.gen-print-fallback p { margin: 0 0 10px; }
+.gen-print-fallback .btn { margin: 0 8px 8px 0; }
+
+@media (max-width: 860px) {
+  .gen-page { padding-bottom: 88px; }
+  .gen-actions #gen-send {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    z-index: 30;
+    width: auto;
+    min-height: 48px;
+    font-weight: 700;
+    box-shadow: 0 8px 20px rgba(28, 25, 21, 0.18);
+  }
+}

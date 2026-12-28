@@ -71,9 +71,55 @@
     };
   }
 
-  function readDraft() {
+
+  var memoryDraft = "";
+
+  function cookieGet(name) {
+    try {
+      var parts = String(document.cookie || "").split(";");
+      for (var i = 0; i < parts.length; i++) {
+        var part = parts[i].trim();
+        if (part.indexOf(name + "=") === 0) return decodeURIComponent(part.slice(name.length + 1));
+      }
+    } catch (e) {}
+    return "";
+  }
+
+  function cookieSet(name, value) {
+    try {
+      var encoded = encodeURIComponent(value);
+      if (encoded.length > 3500) return false;
+      document.cookie = name + "=" + encoded + "; Path=/; Max-Age=604800; SameSite=Lax";
+      return cookieGet(name) === value;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function readStoredDraftRaw() {
     try {
       var raw = localStorage.getItem(KEY);
+      if (raw) return raw;
+    } catch (e) {}
+    try {
+      var sess = sessionStorage.getItem(KEY);
+      if (sess) return sess;
+    } catch (e) {}
+    var cookie = cookieGet(KEY);
+    if (cookie) return cookie;
+    return memoryDraft || "";
+  }
+
+  function writeStoredDraftRaw(raw) {
+    memoryDraft = raw;
+    try { localStorage.setItem(KEY, raw); } catch (e) {}
+    try { sessionStorage.setItem(KEY, raw); } catch (e) {}
+    cookieSet(KEY, raw);
+  }
+
+  function readDraft() {
+    try {
+      var raw = readStoredDraftRaw();
       if (!raw || raw.length > 20000) return null;
       return validDraft(JSON.parse(raw));
     } catch (e) {
@@ -273,7 +319,7 @@
       depositPercent: clip(depositEl.value, 6),
       sample: usingSample,
     };
-    try { localStorage.setItem(KEY, JSON.stringify(draft)); } catch (e) {}
+    writeStoredDraftRaw(JSON.stringify(draft));
   }
 
   function loadTrade(slug, keepNote) {
@@ -322,15 +368,106 @@
     render();
     save();
   });
+
+  function inAppBrowser() {
+    var ua = navigator.userAgent || "";
+    return /FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger/i.test(ua);
+  }
+
+  function quoteText() {
+    var preview = document.getElementById("gen-preview");
+    var text = preview ? (preview.innerText || preview.textContent || "") : "";
+    return text.replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  function fallbackCopy(text) {
+    try {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.left = "-9999px";
+      document.body.appendChild(area);
+      area.select();
+      var ok = document.execCommand("copy");
+      document.body.removeChild(area);
+      if (ok) return true;
+    } catch (e) {}
+    window.prompt("Copy this quote", text);
+    return false;
+  }
+
+  function copyText(text, done) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(fallbackCopy(text)); });
+      return;
+    }
+    done(fallbackCopy(text));
+  }
+
+  function showPrintFallback() {
+    var box = document.getElementById("gen-print-fallback");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "gen-print-fallback";
+      box.className = "gen-print-fallback";
+      box.setAttribute("role", "status");
+      var actions = document.querySelector(".gen-actions");
+      actions.parentNode.insertBefore(box, actions.nextSibling);
+    }
+    box.hidden = false;
+    box.innerHTML = "";
+    var msg = document.createElement("p");
+    msg.textContent = "This browser cannot open the print dialog. Copy the quote, or open this page in Safari or Chrome to print or save a PDF.";
+    var copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-secondary";
+    copyBtn.textContent = "Copy quote text";
+    copyBtn.addEventListener("click", function () {
+      copyText(quoteText(), function (ok) {
+        copyBtn.textContent = ok ? "Copied" : "Copy quote text";
+      });
+    });
+    box.appendChild(msg);
+    box.appendChild(copyBtn);
+    if (typeof navigator.share === "function") {
+      var shareBtn = document.createElement("button");
+      shareBtn.type = "button";
+      shareBtn.className = "btn btn-secondary";
+      shareBtn.textContent = "Share quote text";
+      shareBtn.addEventListener("click", function () {
+        navigator.share({ title: "Quote", text: quoteText() }).catch(function () {});
+      });
+      box.appendChild(shareBtn);
+    }
+  }
+
   document.getElementById("gen-print").addEventListener("click", function () {
+    if (inAppBrowser() || typeof window.print !== "function") {
+      showPrintFallback();
+      return;
+    }
     document.body.classList.add("gen-printing");
-    window.print();
+    try {
+      window.print();
+    } catch (e) {
+      document.body.classList.remove("gen-printing");
+      showPrintFallback();
+    }
   });
   window.addEventListener("afterprint", function () {
     document.body.classList.remove("gen-printing");
   });
   document.getElementById("gen-send").addEventListener("click", function () {
     save();
+    var send = document.getElementById("gen-send");
+    var persisted = false;
+    try { persisted = Boolean(localStorage.getItem(KEY) || sessionStorage.getItem(KEY)); } catch (e) {}
+    if (!persisted) persisted = Boolean(cookieGet(KEY));
+    if (!persisted && memoryDraft) {
+      var href = send.getAttribute("href") || "";
+      send.setAttribute("href", href.split("#")[0] + "#gd=" + encodeURIComponent(memoryDraft));
+    }
     if (typeof window.kqTrack === "function") {
       window.kqTrack("generator_send_clicked", tradeEl.value || "", { trade: tradeEl.value || "" });
     }

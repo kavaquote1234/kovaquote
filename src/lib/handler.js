@@ -21,6 +21,7 @@ import { csvCell, safeEqualStrings } from "./security.js";
 import { checkRateLimit } from "./ratelimit.js";
 import { validateLogoBytes, decodeLogoDataUrl, extractMultipartFile } from "./logo.js";
 import { ingestBeacon, trackServerEvent } from "./analytics.js";
+import { backfillReferralCodes, ensureReferralCode, generatorDraftCookie, normalizeReferralCode, readCookie, referralCodeFromRequest, referralCookie, referralUrl } from "./referrals.js";
 import {
   checkOwnerLoginLock,
   clearOwnerLoginFailures,
@@ -152,6 +153,7 @@ import {
   renderPublicInvoicePage,
   renderAcceptedVersionPage,
   renderSettingsPage,
+  renderReferralPrompt,
   renderUnpaidInvoicesPage,
   renderTermsPage,
   renderPrivacyPage,
@@ -185,6 +187,8 @@ function serveStatic(pathname) {
     pathname === "/marketing.css" ||
     pathname === "/marketing.js" ||
     pathname === "/app.js" ||
+    pathname === "/generator.js" ||
+    pathname === "/generator.css" ||
     pathname === "/analytics.js" ||
     pathname === "/owner.js" ||
     pathname === "/owner.css" ||
@@ -571,7 +575,10 @@ function signupSourceFrom(request, url, body = {}) {
     String(body.internal_source || "").trim() ||
     (internalSteps.length ? internalSteps[internalSteps.length - 1] : "");
 
+  const ref = referralCodeFromRequest(request, url, body);
+
   return {
+    ref,
     utm_source,
     utm_medium,
     utm_campaign,
@@ -594,9 +601,27 @@ function safeNextPath(value) {
 }
 
 export async function handleRequest(request, { compress = true } = {}) {
-  const response = await dispatchRequest(request);
+  let response = await dispatchRequest(request);
+  response = attachReferralCookie(request, response);
   if (!compress) return response;
   return maybeCompressResponse(response, request);
+}
+
+function attachReferralCookie(request, response) {
+  try {
+    if ((request.method || "GET") !== "GET") return response;
+    const url = new URL(request.url);
+    const ref = normalizeReferralCode(url.searchParams.get("ref"));
+    if (!ref) return response;
+    if (normalizeReferralCode(readCookie(request, "kq_ref"))) return response;
+    const cookie = referralCookie(ref, request);
+    if (!cookie) return response;
+    const headers = new Headers(response.headers);
+    headers.append("set-cookie", cookie);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  } catch {
+    return response;
+  }
 }
 
 async function dispatchRequest(request) {
@@ -1027,8 +1052,12 @@ async function dispatchRequest(request) {
           if (created.created && created.user?.id) {
             if (sessionToken) await deleteSession(sessionToken);
             const sess = await createSession(created.user.id, { recoveryFlash: created.recoveryCode || "" });
-            const authHeaders = { "set-cookie": sessionCookie(sess.token, request) };
-            return applyHeaders(redirect("/setup?step=1", authHeaders), request);
+            const signupRedirect = redirect("/setup?step=1");
+            const signupHeaders = new Headers(signupRedirect.headers);
+            signupHeaders.append("set-cookie", sessionCookie(sess.token, request));
+            const draftCookie = generatorDraftCookie(body.generator_draft);
+            if (draftCookie) signupHeaders.append("set-cookie", draftCookie);
+            return applyHeaders(new Response(null, { status: 303, headers: signupHeaders }), request);
           }
           if (wantsJson(request)) return applyHeaders(json({ ok: true, notice }), request);
           return applyHeaders(redirect("/login?notice=signup"), request);
@@ -1694,8 +1723,19 @@ async function dispatchRequest(request) {
           }
         }
         const notice = url.searchParams.get("stage") === "updated" ? "Stage updated." : "";
+        let referralPrompt = "";
+        if ((est.status === "accepted" || est.status === "invoiced") && !user.referral_prompt_dismissed) {
+          const accepted = await sql(
+            "SELECT COUNT(*)::int AS n FROM estimates WHERE owner_id = $1 AND (status IN ('accepted', 'invoiced') OR approved_at IS NOT NULL)",
+            [user.id],
+          );
+          if (Number(accepted[0]?.n || 0) >= 1) {
+            const code = await ensureReferralCode(user.id);
+            referralPrompt = renderReferralPrompt({ code, dismissible: true });
+          }
+        }
         return applyHeaders(
-          html(renderEstimatePreviewPage({ user, estimate: est, baseUrl, sendChannel, notice })),
+          html(renderEstimatePreviewPage({ user, estimate: est, baseUrl, sendChannel, notice, referralPrompt })),
           request,
         );
       }
@@ -1946,11 +1986,19 @@ async function dispatchRequest(request) {
       }
     }
 
+    if (pathname === "/settings/referral-dismiss" && method === "POST") {
+      if (!user) return applyHeaders(redirect("/login"), request);
+      await sql("UPDATE users SET referral_prompt_dismissed = TRUE WHERE id = $1", [user.id]);
+      return applyHeaders(json({ ok: true }), request);
+    }
+
     if (pathname === "/settings") {
       if (method === "GET") {
         const savedItems = await listSavedItems(user.id);
         const billingNotice = url.searchParams.get("billing") === "success" ? "If payment completed, the plan updates in a moment." : "";
-        return applyHeaders(html(renderSettingsPage({ user, savedItems, billingReady, message: billingNotice })), request);
+        const referralCode = await ensureReferralCode(user.id);
+        await backfillReferralCodes();
+        return applyHeaders(html(renderSettingsPage({ user, savedItems, billingReady, message: billingNotice, referralCode })), request);
       }
       if (method === "POST") {
         const body = await readBody(request);

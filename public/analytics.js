@@ -152,10 +152,30 @@
     return ft;
   }
 
+
   var vid = getVisitorId();
   var sid = getSessionId();
   var pvk = uid();
   var params = new URLSearchParams(location.search || "");
+  try {
+    var refParam = String(params.get("ref") || "").trim().toLowerCase();
+    if (/^[a-z0-9]{6,16}$/.test(refParam)) {
+      var have = "";
+      try { have = localStorage.getItem("kq_ref") || ""; } catch (e) {}
+      if (!have) {
+        var cookieBits = String(document.cookie || "").split(";");
+        for (var ci = 0; ci < cookieBits.length; ci++) {
+          var bit = cookieBits[ci].trim();
+          if (bit.indexOf("kq_ref=") === 0) have = decodeURIComponent(bit.slice(7));
+        }
+      }
+      if (!have) {
+        try { localStorage.setItem("kq_ref", refParam); } catch (e) {}
+        try { document.cookie = "kq_ref=" + encodeURIComponent(refParam) + "; Path=/; Max-Age=7776000; SameSite=Lax"; } catch (e) {}
+      }
+    }
+  } catch (e) {}
+
   var attribution = computeAttribution(p, params);
 
   function send(payload, useBeacon) {
@@ -228,11 +248,18 @@
       sh: window.screen ? window.screen.height : 0,
       lang: navigator.language || "",
       tz: tz,
+      wd: navigator.webdriver === true,
+      ix: false,
     },
     false
   );
 
   // Active time + scroll depth tracking
+  var interacted = false;
+  function markInteracted() { interacted = true; }
+  ["pointerdown", "keydown", "touchstart", "scroll"].forEach(function (name) {
+    window.addEventListener(name, markInteracted, { passive: true, once: true });
+  });
   var activeMs = 0;
   var visibleSince = document.visibilityState === "visible" ? Date.now() : 0;
   var maxScroll = 0;
@@ -282,6 +309,8 @@
         path: p,
         dur: dur,
         scroll: maxScroll,
+        wd: navigator.webdriver === true,
+        ix: interacted || maxScroll > 0,
       },
       useBeacon
     );

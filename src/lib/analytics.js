@@ -12,7 +12,12 @@ import {
 const QA_UA_RE = /kovaquote[-_ ]?qa|kq[-_ ]?qa/i;
 
 const BOT_UA_RE =
-  /kovaquote[-_ ]?qa|kq[-_ ]?qa|bot|crawler|spider|slurp|bingpreview|facebookexternalhit|facebot|headless|phantom|selenium|puppeteer|playwright|curl|wget|python-requests|python-urllib|go-http-client|okhttp|axios|node-fetch|undici|render|uptime|monitor|pingdom|datadog|statuscake|betterstack|lighthouse|pagespeed|gtmetrix|ahrefs|semrush|mj12bot|dotbot|bytespider|gptbot|claudebot|anthropic-ai|applebot|yandex|baidu|duckduckbot|sogou|exabot|ia_archiver|whatsapp|telegrambot|slackbot|discordbot|twitterbot|linkedinbot|pinterest/i;
+  /kovaquote[-_ ]?qa|kq[-_ ]?qa|bot|crawler|spider|slurp|bingpreview|facebookexternalhit|facebot|meta-externalagent|meta-externalfetcher|headless|phantom|selenium|puppeteer|playwright|curl|wget|python|go-http-client|okhttp|axios|node-fetch|undici|render|uptime|monitor|pingdom|datadog|statuscake|betterstack|lighthouse|pagespeed|gtmetrix|ahrefs|semrush|mj12bot|dotbot|bytespider|gptbot|claudebot|anthropic-ai|applebot|yandex|baidu|duckduckbot|sogou|exabot|ia_archiver|whatsapp|telegrambot|slackbot|slack-imgproxy|discordbot|twitterbot|linkedinbot|pinterest|skypeuripreview|embedly|iframely|vkshare|redditbot|snapchat|preview/i;
+
+// Facebook and Instagram in-app browsers are real people. Never treat them as bots,
+// even if a later token happens to look automated. Preview fetchers are checked first.
+const SOCIAL_IN_APP_RE = /FBAN|FBAV|FB_IAB|Instagram/i;
+const PREVIEW_FETCHER_RE = /facebookexternalhit|facebot|meta-externalagent|meta-externalfetcher/i;
 
 const STATIC_EXT_RE = /\.(css|js|mjs|map|svg|png|jpe?g|webp|avif|gif|ico|woff2?|ttf|eot|webmanifest|xml|txt|pdf|zip)$/i;
 
@@ -53,6 +58,8 @@ export async function ensureAnalyticsTables() {
     )`);
     await sql("ALTER TABLE analytics_sessions ADD COLUMN IF NOT EXISTS internal_source TEXT NOT NULL DEFAULT ''");
     await sql("ALTER TABLE analytics_sessions ADD COLUMN IF NOT EXISTS internal_steps_json TEXT NOT NULL DEFAULT '[]'");
+    await sql("ALTER TABLE analytics_sessions ADD COLUMN IF NOT EXISTS webdriver BOOLEAN NOT NULL DEFAULT FALSE");
+    await sql("ALTER TABLE analytics_sessions ADD COLUMN IF NOT EXISTS interacted BOOLEAN NOT NULL DEFAULT FALSE");
     await sql(`CREATE TABLE IF NOT EXISTS analytics_pageviews (
       id SERIAL PRIMARY KEY,
       pageview_key TEXT UNIQUE,
@@ -115,9 +122,17 @@ export function isQaRequest(request) {
   return QA_UA_RE.test(ua);
 }
 
+export function isSocialInAppBrowser(ua) {
+  const s = String(ua || "");
+  if (PREVIEW_FETCHER_RE.test(s)) return false;
+  return SOCIAL_IN_APP_RE.test(s);
+}
+
 export function isBotUserAgent(ua) {
   const s = String(ua || "").trim();
   if (!s || s.length < 8) return true;
+  if (PREVIEW_FETCHER_RE.test(s)) return true;
+  if (isSocialInAppBrowser(s)) return false;
   return BOT_UA_RE.test(s);
 }
 
@@ -305,14 +320,14 @@ export async function ingestBeacon(request, payload, user = null) {
         utm_source, utm_medium, utm_campaign, utm_content, utm_term,
         device_type, browser, os, screen_width, screen_height,
         language, timezone, country, ip_hash, is_returning,
-        internal_source, internal_steps_json
+        internal_source, internal_steps_json, webdriver, interacted
       ) VALUES (
         $1, $2, $3, NOW(), NOW(), 0,
         $4, $4, 1, $5, $6,
         $7, $8, $9, $10, $11,
         $12, $13, $14, $15, $16,
         $17, $18, $19, $20, $21,
-        $22, $23
+        $22, $23, $24, $25
       )
       ON CONFLICT (session_id) DO UPDATE SET
         last_seen_at = NOW(),
@@ -336,6 +351,8 @@ export async function ingestBeacon(request, payload, user = null) {
         device_type, browser, os, screenWidth, screenHeight,
         language, timezone, country, ipHash, isReturning,
         internalSource, internalStepsJson,
+        payload.wd === true || payload.wd === 1 || payload.wd === '1',
+        payload.ix === true || payload.ix === 1 || payload.ix === '1',
       ],
     );
 
@@ -390,9 +407,13 @@ export async function ingestBeacon(request, payload, user = null) {
       );
     }
     // Update session active duration as sum of its pageviews' durations (bounded to 14400s)
+    const interacted = payload.ix === true || payload.ix === 1 || payload.ix === "1" || scroll > 0;
+    const webdriver = payload.wd === true || payload.wd === 1 || payload.wd === "1";
     await sql(
       `UPDATE analytics_sessions
        SET last_seen_at = NOW(),
+           interacted = interacted OR $5,
+           webdriver = webdriver OR $6,
            exit_path = $1,
            user_id = COALESCE(user_id, $2),
            duration_seconds = LEAST(14400, GREATEST(
@@ -400,7 +421,7 @@ export async function ingestBeacon(request, payload, user = null) {
              COALESCE((SELECT SUM(duration_seconds)::INTEGER FROM analytics_pageviews WHERE session_id = $3), $4)
            ))
        WHERE session_id = $3`,
-      [path, userId, sessionId, dur],
+      [path, userId, sessionId, dur, interacted, webdriver],
     );
     return { ok: true };
   }
@@ -423,7 +444,7 @@ export async function ingestBeacon(request, payload, user = null) {
       [sessionId, visitorId, userId, eventName, path, label, metaJson],
     );
     await sql(
-      "UPDATE analytics_sessions SET last_seen_at = NOW(), user_id = COALESCE(user_id, $1) WHERE session_id = $2",
+      "UPDATE analytics_sessions SET last_seen_at = NOW(), interacted = TRUE, user_id = COALESCE(user_id, $1) WHERE session_id = $2",
       [userId, sessionId],
     );
     return { ok: true };

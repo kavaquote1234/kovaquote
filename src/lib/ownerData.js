@@ -272,8 +272,25 @@ export async function getOwnerOverview(rawRange = "7d") {
   const EXCLUDED_BARE = excludedUserWhereSql("");
   const EXCLUDED_USER_IDS = `SELECT id FROM users WHERE ${EXCLUDED_BARE}`;
   const EXCLUDED_SESSIONS = `SELECT session_id FROM analytics_sessions WHERE user_id IN (${EXCLUDED_USER_IDS})`;
-  const REAL_SESS = `(user_id IS NULL OR user_id NOT IN (${EXCLUDED_USER_IDS}))`;
-  const REAL_PV = `(user_id IS NULL OR user_id NOT IN (${EXCLUDED_USER_IDS})) AND (session_id = '' OR session_id NOT IN (${EXCLUDED_SESSIONS}))`;
+  const LIKELY_BOT = `(COALESCE(webdriver, FALSE) = TRUE OR (
+    screen_width = 800 AND screen_height = 600
+    AND device_type = 'desktop'
+    AND COALESCE(interacted, FALSE) = FALSE
+    AND COALESCE(duration_seconds, 0) <= 5
+    AND COALESCE(pageviews_count, 1) <= 1
+    AND NOT EXISTS (
+      SELECT 1 FROM analytics_pageviews bp
+      WHERE bp.session_id = analytics_sessions.session_id AND bp.max_scroll_pct > 0
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM analytics_events be
+      WHERE be.session_id = analytics_sessions.session_id AND be.session_id <> ''
+    )
+  ))`;
+  const LIKELY_BOT_SESSIONS = `SELECT session_id FROM analytics_sessions WHERE ${LIKELY_BOT}`;
+  const REAL_SESS = `(user_id IS NULL OR user_id NOT IN (${EXCLUDED_USER_IDS})) AND NOT ${LIKELY_BOT}`;
+
+  const REAL_PV = `(user_id IS NULL OR user_id NOT IN (${EXCLUDED_USER_IDS})) AND (session_id = '' OR session_id NOT IN (${EXCLUDED_SESSIONS})) AND (session_id = '' OR session_id NOT IN (${LIKELY_BOT_SESSIONS}))`;
   const REAL_EV = REAL_PV;
 
   const excludedAccountsRows = await sql(
@@ -318,6 +335,8 @@ export async function getOwnerOverview(rawRange = "7d") {
     recentPvRes,
     recentEvRes,
     stripeSummary,
+    likelyBotRes,
+    referralRes,
   ] = await Promise.all([
     sql(
       `SELECT COUNT(DISTINCT visitor_id)::INTEGER AS live_visitors
@@ -582,6 +601,7 @@ export async function getOwnerOverview(rawRange = "7d") {
          AND (pv.path = '/free-quote-generator' OR pv.path LIKE '/free-quote-generator/%')
          AND (pv.user_id IS NULL OR pv.user_id NOT IN (${EXCLUDED_USER_IDS}))
          AND (pv.session_id = '' OR pv.session_id NOT IN (${EXCLUDED_SESSIONS}))
+         AND (pv.session_id = '' OR pv.session_id NOT IN (${LIKELY_BOT_SESSIONS}))
        GROUP BY 1, 2, 3, 4`,
       [since],
     ),
@@ -599,6 +619,7 @@ export async function getOwnerOverview(rawRange = "7d") {
          AND pv.path = '/signup'
          AND (pv.user_id IS NULL OR pv.user_id NOT IN (${EXCLUDED_USER_IDS}))
          AND (pv.session_id = '' OR pv.session_id NOT IN (${EXCLUDED_SESSIONS}))
+         AND (pv.session_id = '' OR pv.session_id NOT IN (${LIKELY_BOT_SESSIONS}))
        GROUP BY 1, 2, 3, 4`,
       [since],
     ),
@@ -618,6 +639,7 @@ export async function getOwnerOverview(rawRange = "7d") {
          AND ev.event_name IN ('generator_draft_started', 'generator_send_clicked', 'cta_upgrade', 'checkout_started')
          AND (ev.user_id IS NULL OR ev.user_id NOT IN (${EXCLUDED_USER_IDS}))
          AND (ev.session_id = '' OR ev.session_id NOT IN (${EXCLUDED_SESSIONS}))
+         AND (ev.session_id = '' OR ev.session_id NOT IN (${LIKELY_BOT_SESSIONS}))
        GROUP BY 1, 2, 3, 4, 5`,
       [since],
     ),
@@ -699,6 +721,27 @@ export async function getOwnerOverview(rawRange = "7d") {
        LIMIT 40`,
     ),
     fetchStripeSummary(excludedSets),
+    sql(
+      `SELECT
+         COUNT(*)::INTEGER AS sessions,
+         COUNT(DISTINCT visitor_id)::INTEGER AS visitors,
+         COUNT(*) FILTER (WHERE COALESCE(webdriver, FALSE) = TRUE)::INTEGER AS webdriver_sessions,
+         COUNT(*) FILTER (WHERE screen_width = 800 AND screen_height = 600 AND device_type = 'desktop')::INTEGER AS default_screen_sessions
+       FROM analytics_sessions
+       WHERE started_at >= $1::timestamptz
+         AND (user_id IS NULL OR user_id NOT IN (${EXCLUDED_USER_IDS}))
+         AND ${LIKELY_BOT}` ,
+      [since],
+    ),
+    sql(
+      `SELECT COUNT(*)::INTEGER AS referral_signups
+       FROM users u
+       WHERE u.referred_by IS NOT NULL
+         AND u.created_at >= $1::timestamptz
+         AND ${REAL_U}
+         AND u.referred_by NOT IN (${EXCLUDED_USER_IDS})`,
+      [since],
+    ),
   ]);
 
   const pv = pvSummaryRes[0] || {};
@@ -986,6 +1029,16 @@ export async function getOwnerOverview(rawRange = "7d") {
         createdAt: u.created_at ? new Date(u.created_at).toISOString() : null,
       };
     }),
+    likelyBots: {
+      sessions: Number(likelyBotRes[0]?.sessions || 0),
+      visitors: Number(likelyBotRes[0]?.visitors || 0),
+      webdriverSessions: Number(likelyBotRes[0]?.webdriver_sessions || 0),
+      defaultScreenSessions: Number(likelyBotRes[0]?.default_screen_sessions || 0),
+      note: 'Likely automated sessions are kept in history and left out of the traffic and funnel numbers above. A country by itself is never treated as a bot.',
+    },
+    referrals: {
+      signups: Number(referralRes[0]?.referral_signups || 0),
+    },
     audience: {
       devices: devicesRes.map((r) => ({ name: r.name, count: Number(r.count) })),
       browsers: browsersRes.map((r) => ({ name: r.name, count: Number(r.count) })),

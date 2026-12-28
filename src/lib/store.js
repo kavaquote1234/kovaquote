@@ -88,7 +88,7 @@ function safeJsonObject(value, fallback = null) {
 }
 
 const USER_COLUMNS =
-  "id, email, business_name, business_phone, business_email, service_trade, default_tax_bps, default_expiry_days, default_terms, onboarding_step, onboarding_completed_at, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, payment_methods, esignature_default, onboarding_dismissed, next_doc_number, plan, timezone, timezone_confirmed, logo_data_url, stripe_customer_id, stripe_subscription_id, is_internal, utm_source, utm_medium, utm_campaign, referrer_host, landing_path, internal_source, internal_steps_json, created_at";
+  "id, email, business_name, business_phone, business_email, service_trade, default_tax_bps, default_expiry_days, default_terms, onboarding_step, onboarding_completed_at, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, payment_methods, esignature_default, onboarding_dismissed, next_doc_number, plan, timezone, timezone_confirmed, logo_data_url, stripe_customer_id, stripe_subscription_id, is_internal, utm_source, utm_medium, utm_campaign, referrer_host, landing_path, internal_source, internal_steps_json, referral_code, referred_by, referral_prompt_dismissed, created_at";
 
 function publicUser(row) {
   if (!row) return null;
@@ -347,7 +347,15 @@ export async function createUser({ email, password, businessName, source = {} })
       JSON.stringify(stepsArr),
     ],
   );
-  return { created: true, user: publicUser(rows[0]), recoveryCode };
+  const user = publicUser(rows[0]);
+  try {
+    const { ensureReferralCode, attachReferral } = await import("./referrals.js");
+    await ensureReferralCode(user.id);
+    await attachReferral(user.id, source.ref, cleanEmail);
+  } catch {
+    // Referral bookkeeping must not block signup.
+  }
+  return { created: true, user, recoveryCode };
 }
 
 export async function signupSourceCounts() {

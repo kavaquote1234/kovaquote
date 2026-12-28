@@ -277,7 +277,9 @@ export function renderAuthPage({ mode, error, notice, values = {}, resetLink = "
         <input type="hidden" name="landing_path" value="${escapeHtml(values.landing_path || "")}" data-source-field="landing_path">
         <input type="hidden" name="internal_source" value="${escapeHtml(values.internal_source || "")}" data-source-field="internal_source">
         <input type="hidden" name="internal_steps" value="${escapeHtml(values.internal_steps || "")}" data-source-field="internal_steps">
-        <input type="hidden" name="kq_sid" value="" data-source-field="kq_sid">`
+        <input type="hidden" name="kq_sid" value="" data-source-field="kq_sid">
+        <input type="hidden" name="ref" value="" data-source-field="ref">
+        <input type="hidden" name="generator_draft" value="" data-generator-draft-field>`
     : "";
   const body = `
     <div class="auth-card card">
@@ -1147,7 +1149,7 @@ function invoiceActions(estimate) {
   return links;
 }
 
-export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, sendChannel = "", notice = "" }) {
+export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, sendChannel = "", notice = "", referralPrompt = "" }) {
   const stageLocked = estimate.status === "invoiced" && Boolean(estimate.invoice_id);
   const stageChoices = ESTIMATE_STATUSES.filter((st) => st !== "invoiced" || estimate.invoice_id);
   const shareUrl = baseUrl ? `${baseUrl}/e/${estimate.share_token}` : `/e/${estimate.share_token}`;
@@ -1169,6 +1171,7 @@ export function renderEstimatePreviewPage({ user, estimate, baseUrl, error, send
   const channel = sendChannel || defaultSendChannel(estimate);
   const body = `
     ${savedSendBanner({ user, estimate, shareUrl, channel: sendChannel, canSend })}
+    ${referralPrompt || ""}
     <div class="page-head no-print">
       <a href="/" class="back-link">${icon("arrowLeft", "icon icon-sm")} All work</a>
       <h1>Estimate #${estimate.doc_number}</h1>
@@ -1630,7 +1633,7 @@ function renderPaymentSettingsCard(user) {
     </section>`;
 }
 
-export function renderSettingsPage({ user, savedItems, message, error, recoveryCode = "", billingReady = false }) {
+export function renderSettingsPage({ user, savedItems, message, error, recoveryCode = "", billingReady = false, referralCode = "" }) {
   const items = savedItems
     .map(
       (s) => `<div class="saved-item"><div><strong>${escapeHtml(s.description)}</strong><div class="muted">${formatCents(s.unit_price_cents)}${s.unit ? ` / ${escapeHtml(s.unit)}` : ""}</div></div>
@@ -1639,6 +1642,7 @@ export function renderSettingsPage({ user, savedItems, message, error, recoveryC
     .join("");
   const body = `
     <div class="page-head"><h1>Settings</h1></div>
+    ${renderReferralPrompt({ code: referralCode || user.referral_code || "" })}
     ${message ? `<div class="banner banner-green">${escapeHtml(message)}</div>` : ""}
     ${error ? `<div class="banner banner-red">${escapeHtml(error)}</div>` : ""}
     <section class="card wizard-settings-banner">
@@ -1944,4 +1948,20 @@ export function renderPrivacyPage({ user }) {
       <p>Session cookies keep you signed in. You can export your estimates and invoices from Settings.</p>
     </section>`;
   return legalShell({ title: "Privacy", user, body });
+}
+
+export function renderReferralPrompt({ code, dismissible = false, hidden = false } = {}) {
+  const clean = String(code || "").trim().toLowerCase();
+  if (!/^[a-z0-9]{6,16}$/.test(clean)) return "";
+  const link = `https://kovaquote.com/?ref=${clean}&utm_source=referral`;
+  const message = `Know another owner who still quotes by text? Send them KovaQuote: ${link}`;
+  return `<section class="card referral-share" data-referral-share ${hidden ? "hidden" : ""} aria-label="Share KovaQuote">
+    <h2 class="card-title">Share KovaQuote</h2>
+    <p class="page-lead" data-referral-message>${escapeHtml(message)}</p>
+    <div class="btn-stack">
+      <button type="button" class="btn btn-secondary btn-full" data-referral-copy data-referral-link="${escapeHtml(link)}">Copy link</button>
+      <button type="button" class="btn btn-secondary btn-full" data-referral-native data-referral-text="${escapeHtml(message)}" hidden>Share</button>
+      ${dismissible ? `<button type="button" class="btn btn-secondary btn-full" data-referral-dismiss>Not now</button>` : ""}
+    </div>
+  </section>`;
 }

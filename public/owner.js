@@ -217,6 +217,19 @@
       })
       .join("");
 
+    var bots = data.likelyBots || {};
+    var refs = data.referrals || {};
+    if ($("quality-kpis")) {
+      $("quality-kpis").innerHTML = [
+        { label: "Likely bot sessions", value: fmtInt(bots.sessions || 0), meta: fmtInt(bots.visitors || 0) + " visitors, shown separately" },
+        { label: "Webdriver sessions", value: fmtInt(bots.webdriverSessions || 0), meta: "navigator.webdriver" },
+        { label: "800×600 desktop, no interaction", value: fmtInt(bots.defaultScreenSessions || 0), meta: "Short single-page sessions only" },
+        { label: "Referral signups", value: fmtInt(refs.signups || 0), meta: "Excludes internal and test accounts" },
+      ].map(function (c) {
+        return '<div class="mini-kpi"><div class="kpi-label">' + esc(c.label) + '</div><div class="kpi-value">' + esc(c.value) + '</div><div class="kpi-meta">' + esc(c.meta) + "</div></div>";
+      }).join("");
+    }
+
     // 2. Trend chart
     $("trend-sub").textContent =
       (data.bucketUnit === "hour" ? "Hourly" : "Daily") + " pageviews, unique visitors, and signups";

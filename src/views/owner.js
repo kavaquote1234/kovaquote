@@ -107,6 +107,16 @@ export function renderOwnerDashboardPage() {
       <div class="kpi-grid" id="kpi-grid"></div>
     </section>
 
+    <section class="section card" aria-label="Likely bots and referrals">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Likely bots and referrals</h2>
+          <p class="card-sub">Likely automated sessions stay in history and are left out of the traffic and funnel numbers. A country alone is not treated as a bot.</p>
+        </div>
+      </div>
+      <div class="mini-kpi-grid" id="quality-kpis"></div>
+    </section>
+
     <!-- 2. Traffic Trend Chart -->
     <section class="section card" aria-label="Traffic Trend">
       <div class="card-head">

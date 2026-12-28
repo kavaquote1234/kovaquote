@@ -1526,9 +1526,68 @@
     var n = Number(String(value || "").replace(/,/g, "").replace(/[^0-9.\-]/g, ""));
     return Number.isFinite(n) ? n : 0;
   }
-  function readDraft() {
+  function cookieGet(name) {
+    try {
+      var parts = String(document.cookie || "").split(";");
+      for (var i = 0; i < parts.length; i++) {
+        var part = parts[i].trim();
+        if (part.indexOf(name + "=") === 0) return decodeURIComponent(part.slice(name.length + 1));
+      }
+    } catch (e) {}
+    return "";
+  }
+
+  function cookieSet(name, value) {
+    try {
+      var encoded = encodeURIComponent(value);
+      if (encoded.length > 3500) return false;
+      document.cookie = name + "=" + encoded + "; Path=/; Max-Age=604800; SameSite=Lax";
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function cookieClear(name) {
+    try { document.cookie = name + "=; Path=/; Max-Age=0; SameSite=Lax"; } catch (e) {}
+  }
+
+  function takeHashDraft() {
+    var hash = String(location.hash || "");
+    if (hash.indexOf("#gd=") !== 0) return "";
+    var raw = "";
+    try { raw = decodeURIComponent(hash.slice(4)); } catch (e) { raw = ""; }
+    if (!raw || raw.length > 20000) return "";
+    try { localStorage.setItem(KEY, raw); } catch (e) {}
+    try { sessionStorage.setItem(KEY, raw); } catch (e) {}
+    cookieSet(KEY, raw);
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+    return raw;
+  }
+
+  function readDraftRaw() {
+    var fromHash = takeHashDraft();
+    if (fromHash) return fromHash;
     try {
       var raw = localStorage.getItem(KEY);
+      if (raw) return raw;
+    } catch (e) {}
+    try {
+      var sess = sessionStorage.getItem(KEY);
+      if (sess) return sess;
+    } catch (e) {}
+    return cookieGet(KEY);
+  }
+
+  function clearDraft() {
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    try { sessionStorage.removeItem(KEY); } catch (e) {}
+    cookieClear(KEY);
+  }
+
+  function readDraft() {
+    try {
+      var raw = readDraftRaw();
       if (!raw || raw.length > 20000) return null;
       var parsed = JSON.parse(raw);
       if (!parsed || parsed.v !== 1 || !Array.isArray(parsed.items) || parsed.items.length > 30) return null;
@@ -1595,7 +1654,7 @@
         var result = replace.apply(history, arguments);
         if (/^\/estimates\/\d+\/edit$/.test(location.pathname)) {
           try {
-            localStorage.removeItem(KEY);
+            clearDraft();
             sessionStorage.removeItem("kq_generator_prefilled");
           } catch (e) {}
         }
@@ -1608,7 +1667,7 @@
   if (/^\/estimates\/\d+/.test(path)) {
     try {
       if (sessionStorage.getItem(CLEAR) === "1") {
-        localStorage.removeItem(KEY);
+        clearDraft();
         sessionStorage.removeItem(CLEAR);
       }
     } catch (e) {}
@@ -1632,4 +1691,141 @@
   if (path === "/setup" && draft && draft.businessName && setupBiz) {
     setupBiz.value = draft.businessName;
   }
+})();
+
+(function () {
+  function cookieGet(name) {
+    try {
+      var parts = String(document.cookie || "").split(";");
+      for (var i = 0; i < parts.length; i++) {
+        var part = parts[i].trim();
+        if (part.indexOf(name + "=") === 0) return decodeURIComponent(part.slice(name.length + 1));
+      }
+    } catch (e) {}
+    return "";
+  }
+  function cookieSet(name, value, maxAge) {
+    try {
+      document.cookie = name + "=" + encodeURIComponent(value) + "; Path=/; Max-Age=" + maxAge + "; SameSite=Lax";
+    } catch (e) {}
+  }
+
+  var field = document.querySelector("[data-generator-draft-field]");
+  if (field) {
+    var raw = "";
+    var hash = String(location.hash || "");
+    if (hash.indexOf("#gd=") === 0) {
+      try { raw = decodeURIComponent(hash.slice(4)); } catch (e) { raw = ""; }
+    }
+    if (!raw) {
+      try { raw = localStorage.getItem("kq_generator_draft") || ""; } catch (e) {}
+    }
+    if (!raw) {
+      try { raw = sessionStorage.getItem("kq_generator_draft") || ""; } catch (e) {}
+    }
+    if (!raw) raw = cookieGet("kq_generator_draft");
+    if (raw && raw.length <= 20000) field.value = raw;
+  }
+
+  var refField = document.querySelector('[data-source-field="ref"]');
+  var params = new URLSearchParams(location.search || "");
+  var urlRef = String(params.get("ref") || "").trim().toLowerCase();
+  if (urlRef && /^[a-z0-9]{6,16}$/.test(urlRef)) {
+    var existing = "";
+    try { existing = localStorage.getItem("kq_ref") || ""; } catch (e) {}
+    if (!existing) existing = cookieGet("kq_ref");
+    if (!existing) {
+      existing = urlRef;
+      try { localStorage.setItem("kq_ref", existing); } catch (e) {}
+      cookieSet("kq_ref", existing, 60 * 60 * 24 * 90);
+    }
+  }
+  if (refField && !refField.value) {
+    var storedRef = "";
+    try { storedRef = localStorage.getItem("kq_ref") || ""; } catch (e) {}
+    if (!storedRef) storedRef = cookieGet("kq_ref");
+    if (!storedRef && urlRef && /^[a-z0-9]{6,16}$/.test(urlRef)) storedRef = urlRef;
+    if (storedRef) refField.value = storedRef;
+  }
+  document.querySelectorAll('a[href="/signup"], a[href^="/signup?"]').forEach(function (link) {
+    var stored = "";
+    try { stored = localStorage.getItem("kq_ref") || ""; } catch (e) {}
+    if (!stored) stored = cookieGet("kq_ref");
+    if (!stored) return;
+    try {
+      var href = new URL(link.getAttribute("href"), location.origin);
+      if (!href.searchParams.get("ref")) href.searchParams.set("ref", stored);
+      link.setAttribute("href", href.pathname + href.search);
+    } catch (e) {}
+  });
+})();
+
+(function () {
+  document.querySelectorAll("[data-referral-native]").forEach(function (btn) {
+    if (typeof navigator.share === "function") btn.hidden = false;
+  });
+  document.querySelectorAll("[data-referral-copy]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var link = btn.getAttribute("data-referral-link") || "";
+      var done = function (ok) {
+        var old = "Copy link";
+        btn.textContent = ok ? "Copied" : old;
+        if (!ok) window.prompt("Copy this link", link);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(function () { done(true); }, function () { done(fallbackReferralCopy(link)); });
+      } else {
+        done(fallbackReferralCopy(link));
+      }
+    });
+  });
+  function fallbackReferralCopy(text) {
+    try {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.left = "-9999px";
+      document.body.appendChild(area);
+      area.select();
+      var ok = document.execCommand("copy");
+      document.body.removeChild(area);
+      return Boolean(ok);
+    } catch (e) {
+      return false;
+    }
+  }
+  document.querySelectorAll("[data-referral-native]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var text = btn.getAttribute("data-referral-text") || "";
+      if (typeof navigator.share !== "function") return;
+      navigator.share({ title: "KovaQuote", text: text }).catch(function () {});
+    });
+  });
+  document.querySelectorAll("[data-referral-dismiss]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var card = btn.closest("[data-referral-share]");
+      if (card) card.hidden = true;
+      fetch("/settings/referral-dismiss", { method: "POST", credentials: "same-origin" }).catch(function () {});
+    });
+  });
+
+  document.querySelectorAll("[data-print]").forEach(function (btn) {
+    btn.addEventListener("click", function (event) {
+      var ua = navigator.userAgent || "";
+      var inApp = /FBAN|FBAV|FB_IAB|Instagram/i.test(ua);
+      if (!inApp && typeof window.print === "function") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      var note = document.getElementById("print-fallback-note");
+      if (!note) {
+        note = document.createElement("p");
+        note.id = "print-fallback-note";
+        note.className = "page-lead no-print";
+        note.setAttribute("role", "status");
+        btn.parentNode.insertBefore(note, btn.nextSibling);
+      }
+      note.textContent = "This browser cannot open the print dialog. Open this page in Safari or Chrome to print or save a PDF.";
+    }, true);
+  });
 })();
