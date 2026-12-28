@@ -141,11 +141,20 @@
       save();
     });
 
+    function labeled(text, input) {
+      var wrap = document.createElement("label");
+      wrap.className = "gen-mini";
+      var cap = document.createElement("span");
+      cap.textContent = text;
+      wrap.appendChild(cap);
+      wrap.appendChild(input);
+      return wrap;
+    }
     var grid = document.createElement("div");
     grid.className = "gen-line-nums";
-    grid.appendChild(qty);
-    grid.appendChild(unit);
-    grid.appendChild(price);
+    grid.appendChild(labeled("Qty", qty));
+    grid.appendChild(labeled("Unit", unit));
+    grid.appendChild(labeled("Price", price));
     grid.appendChild(remove);
     row.appendChild(desc);
     row.appendChild(grid);

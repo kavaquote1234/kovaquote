@@ -20,11 +20,33 @@
 .gen-lines-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; margin-top: 8px; }
 .gen-lines-head h2 { font-size: 1.1rem; margin: 0; }
 .gen-sample-note { margin: 0; font-size: 0.85rem; color: #5c564c; }
-.gen-line { border-top: 1px solid #ece7dc; padding: 12px 0; display: grid; gap: 8px; min-width: 0; }
+.gen-lines { display: grid; gap: 10px; margin: 10px 0; }
+.gen-line {
+  border: 1px solid #e2dcd0;
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  background: #fcfbf8;
+}
 .gen-line input { min-width: 0; }
-.gen-line-nums { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
-.gen-remove { padding: 8px 10px; white-space: nowrap; }
-#gen-add-line { margin-top: 8px; }
+.gen-line-nums {
+  display: grid;
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.gen-mini { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-weight: 600; }
+.gen-mini span { font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; color: #5c564c; }
+.gen-remove {
+  min-height: 42px;
+  min-width: 42px;
+  padding: 8px 10px;
+  white-space: nowrap;
+  align-self: end;
+}
+#gen-add-line { margin-top: 4px; }
 .gen-live-total { display: flex; justify-content: space-between; align-items: baseline; margin: 16px 0; font-size: 1.15rem; }
 .gen-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .gen-actions .btn { white-space: normal; text-align: center; }
@@ -45,8 +67,11 @@
 .gen-excluded { margin-top: 14px; }
 @media (max-width: 860px) {
   .gen-layout { grid-template-columns: minmax(0, 1fr); }
-  .gen-line-nums { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .gen-remove { grid-column: 1 / -1; justify-self: start; }
+  .gen-line-nums { grid-template-columns: minmax(0, 0.75fr) minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .gen-remove { grid-column: auto; justify-self: stretch; padding: 8px; font-size: 0.85rem; }
+}
+@media (max-width: 360px) {
+  .gen-remove { font-size: 0.78rem; padding: 6px; }
 }
 @media print {
   body.gen-printing .site-header,
