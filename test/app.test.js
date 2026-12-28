@@ -371,7 +371,7 @@ describe("KovaQuote HTTP workflow, roles, and security", () => {
 
     const demoRedirect = await req("/demo");
     assert.equal(demoRedirect.status, 301);
-    assert.equal(demoRedirect.headers.get("location"), "/signup");
+    assert.equal(demoRedirect.headers.get("location"), "/free-quote-generator");
 
     const ogImgRes = await req("/og/kovaquote-og.png");
     assert.equal(ogImgRes.status, 200);

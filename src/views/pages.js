@@ -571,6 +571,7 @@ export function renderHomePage({ user, records, filter = "all", usage, sort = "n
       <div class="workspace-head-meta num"><a href="/unpaid">${records.summary.unpaid_count} unpaid · ${formatCents(records.summary.unpaid_total_cents)}</a></div>
     </div>
     ${notice ? `<div class="banner banner-green" role="status">${escapeHtml(notice)}</div>` : ""}
+    <div class="generator-draft-offer" data-generator-draft-dashboard hidden><p>Your quote builder draft is saved on this device.</p><a href="/estimates/new?from=generator">Open your quote builder draft</a></div>
     ${usageBanner(usage)}
     ${renderOnboardingChecklist(onboarding)}
     <div class="filter-bar">
@@ -1420,7 +1421,8 @@ export function renderPublicEstimatePage({ doc, message, error }) {
           : `<p class="center-note">Approval, change requests, and decline stay closed until the valid-until date is extended.</p>`
     }
     <button type="button" class="btn btn-secondary btn-full" data-print>Print or save PDF</button>
-    <p class="center-note">No account or sign-in required.</p>`;
+    <p class="center-note">No account or sign-in required.</p>
+    ${(doc.plan || "free") === "free" ? `<p class="public-built-with">Built with KovaQuote. Send clean quotes from your phone, free for 5 a month. <a href="https://kovaquote.com/free-quote-generator?utm_source=product&amp;utm_medium=quote_footer&amp;utm_campaign=plg">Try it free</a></p>` : ""}`;
   return publicLayout({ title: `Estimate from ${doc.business_name}`, body });
 }
 
@@ -1440,7 +1442,8 @@ export function renderPublicInvoicePage({ doc }) {
       ${paymentMethodsBlock(doc.payment_methods)}
     </article>
     <button type="button" class="btn btn-secondary btn-full" data-print>Print or save PDF</button>
-    <p class="center-note">No account or sign-in required.</p>`;
+    <p class="center-note">No account or sign-in required.</p>
+    ${(doc.plan || "free") === "free" ? `<p class="public-built-with">Built with KovaQuote. Send clean quotes from your phone, free for 5 a month. <a href="https://kovaquote.com/free-quote-generator?utm_source=product&amp;utm_medium=quote_footer&amp;utm_campaign=plg">Try it free</a></p>` : ""}`;
   return publicLayout({ title: `Invoice from ${doc.business_name}`, body });
 }
 

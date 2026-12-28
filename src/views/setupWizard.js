@@ -291,7 +291,7 @@ function renderStep5({ user, savedItems = [] }) {
     '<div class="wizard-summary-box"><div class="wizard-summary-head"><strong>Saved Services (' + savedItems.length + ')</strong><a href="/setup?step=3">Edit</a></div>' + svcSummary + '</div>' +
     '</div>' +
     '<div class="wizard-actions wizard-actions-final">' +
-    '<a class="btn btn-primary" href="/estimates/new">' + icon("plus", "icon-sm") + ' Create Your First Quote</a>' +
+    '<a class="btn btn-primary" href="/estimates/new" data-generator-first-quote>' + icon("plus", "icon-sm") + ' Create Your First Quote</a>' +
     '<a class="btn btn-secondary" href="/">Go to Dashboard</a></div></div>';
 }
 
@@ -318,6 +318,7 @@ export function renderSetupWizardPage({
     '<p class="page-lead">Configure your business once in under 2 minutes &mdash; saved automatically as you go.</p></div></div>' +
     renderRecoveryBanner(recoveryCode) +
     renderStepNav(currentStep, maxStep) +
+    '<div class="generator-draft-offer" data-generator-draft-offer hidden><p>Your quote builder draft is saved on this device. You can review it before it uses one of your free estimates.</p><a href="/estimates/new?from=generator">Open your quote builder draft</a></div>' +
     stepBody +
     '</div>';
 

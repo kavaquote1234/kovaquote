@@ -1441,3 +1441,123 @@
       reader.readAsDataURL(file);
     });
   });
+
+
+(function () {
+  var KEY = "kq_generator_draft";
+  var CLEAR = "kq_generator_clear_after_save";
+
+  function clip(value, max) {
+    return String(value == null ? "" : value).slice(0, max);
+  }
+  function num(value) {
+    var n = Number(String(value || "").replace(/,/g, "").replace(/[^0-9.\-]/g, ""));
+    return Number.isFinite(n) ? n : 0;
+  }
+  function readDraft() {
+    try {
+      var raw = localStorage.getItem(KEY);
+      if (!raw || raw.length > 20000) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || parsed.v !== 1 || !Array.isArray(parsed.items) || parsed.items.length > 30) return null;
+      var items = parsed.items.map(function (it) {
+        return {
+          description: clip(it && it.description, 200),
+          qty: clip(it && it.qty, 16),
+          unit: clip(it && it.unit, 24),
+          price: clip(it && it.price, 16),
+        };
+      });
+      return {
+        trade: clip(parsed.trade, 40),
+        businessName: clip(parsed.businessName, 120),
+        items: items,
+        notIncluded: clip(parsed.notIncluded, 500),
+        depositPercent: clip(parsed.depositPercent, 6),
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  var draft = readDraft();
+  var path = location.pathname;
+
+  if (path === "/estimates/new" && new URLSearchParams(location.search).get("from") === "generator" && draft) {
+    var form = document.querySelector("[data-estimate-form]");
+    if (form) {
+      var lines = form.querySelector("[data-lines]");
+      var addBtn = form.querySelector("[data-add-line]");
+      if (lines && draft.items.length) {
+        lines.replaceChildren();
+        draft.items.forEach(function (it) {
+          if (addBtn) addBtn.click();
+          var row = lines.querySelector("[data-line]:last-child");
+          if (!row) return;
+          var desc = row.querySelector("[data-field='description']");
+          var qty = row.querySelector("[data-field='qty']");
+          var unit = row.querySelector("[data-field='unit']");
+          var price = row.querySelector("[data-field='price']");
+          if (desc) desc.value = it.description;
+          if (qty) qty.value = it.qty || "1";
+          if (unit) unit.value = it.unit;
+          if (price) price.value = it.price;
+        });
+      }
+      if (form.not_included) form.not_included.value = draft.notIncluded;
+      if (form.job_title && !form.job_title.value && draft.trade) {
+        form.job_title.value = draft.trade.replace(/-/g, " ");
+      }
+      if (form.deposit) {
+        var subtotal = 0;
+        draft.items.forEach(function (it) { subtotal += num(it.qty) * num(it.price); });
+        var pct = num(draft.depositPercent);
+        if (pct > 0) form.deposit.value = (Math.round(subtotal * pct) / 100).toFixed(2);
+      }
+      form.addEventListener("submit", function () {
+        try { sessionStorage.setItem(CLEAR, "1"); } catch (e) {}
+      });
+      try { sessionStorage.setItem("kq_generator_prefilled", "1"); } catch (e) {}
+      var replace = history.replaceState.bind(history);
+      history.replaceState = function () {
+        var result = replace.apply(history, arguments);
+        if (/^\/estimates\/\d+\/edit$/.test(location.pathname)) {
+          try {
+            localStorage.removeItem(KEY);
+            sessionStorage.removeItem("kq_generator_prefilled");
+          } catch (e) {}
+        }
+        return result;
+      };
+      form.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
+
+  if (/^\/estimates\/\d+/.test(path)) {
+    try {
+      if (sessionStorage.getItem(CLEAR) === "1") {
+        localStorage.removeItem(KEY);
+        sessionStorage.removeItem(CLEAR);
+      }
+    } catch (e) {}
+  }
+
+  function offer(anchor) {
+    if (!draft || !anchor) return;
+    anchor.hidden = false;
+  }
+
+  var setupOffer = document.querySelector("[data-generator-draft-offer]");
+  if (setupOffer && draft) setupOffer.hidden = false;
+
+  var dashOffer = document.querySelector("[data-generator-draft-dashboard]");
+  if (dashOffer && draft) dashOffer.hidden = false;
+
+  var firstQuote = document.querySelector("[data-generator-first-quote]");
+  if (firstQuote && draft) firstQuote.setAttribute("href", "/estimates/new?from=generator");
+
+  var setupBiz = document.querySelector('form[action="/setup/step/1"] input[name="business_name"], input[name="business_name"]');
+  if (path === "/setup" && draft && draft.businessName && setupBiz) {
+    setupBiz.value = draft.businessName;
+  }
+})();

@@ -274,7 +274,7 @@ export async function getOwnerOverview(rawRange = "7d") {
          DATE_TRUNC('${bucketUnit}', created_at) AS bucket,
          COUNT(*)::INTEGER AS signups
        FROM users
-       WHERE created_at >= $1::timestamptz
+       WHERE created_at >= $1::timestamptz AND lower(email) NOT LIKE '%@example.invalid' AND lower(email) NOT LIKE '%.invalid'
        GROUP BY 1
        ORDER BY 1 ASC`,
       [since],
@@ -379,13 +379,14 @@ export async function getOwnerOverview(rawRange = "7d") {
     ),
     sql(
       `SELECT
-         COUNT(*)::INTEGER AS total_users,
+         COUNT(*) FILTER (WHERE lower(email) NOT LIKE '%@example.invalid' AND lower(email) NOT LIKE '%.invalid')::INTEGER AS total_users,
+         COUNT(*) FILTER (WHERE lower(email) LIKE '%@example.invalid' OR lower(email) LIKE '%.invalid')::INTEGER AS test_users,
          COUNT(*) FILTER (WHERE plan = 'free')::INTEGER AS free_users,
          COUNT(*) FILTER (WHERE plan = 'monthly')::INTEGER AS monthly_users,
          COUNT(*) FILTER (WHERE plan = 'yearly')::INTEGER AS yearly_users
        FROM users`,
     ),
-    sql("SELECT COUNT(*)::INTEGER AS count FROM users WHERE created_at >= $1::timestamptz", [since]),
+    sql("SELECT COUNT(*)::INTEGER AS count FROM users WHERE created_at >= $1::timestamptz AND lower(email) NOT LIKE '%@example.invalid' AND lower(email) NOT LIKE '%.invalid'", [since]),
     sql(
       `SELECT
          COUNT(*)::INTEGER AS total_estimates,
@@ -450,7 +451,7 @@ export async function getOwnerOverview(rawRange = "7d") {
     sql(
       `SELECT
          (SELECT COUNT(DISTINCT visitor_id)::INTEGER FROM analytics_pageviews WHERE created_at >= $1::timestamptz) AS visitors,
-         (SELECT COUNT(*)::INTEGER FROM users WHERE created_at >= $1::timestamptz) AS signups,
+         (SELECT COUNT(*)::INTEGER FROM users WHERE created_at >= $1::timestamptz AND lower(email) NOT LIKE '%@example.invalid' AND lower(email) NOT LIKE '%.invalid') AS signups,
          (SELECT COUNT(DISTINCT owner_id)::INTEGER FROM estimates WHERE created_at >= $1::timestamptz) AS created_estimate,
          (SELECT COUNT(DISTINCT owner_id)::INTEGER FROM estimates WHERE sent_at IS NOT NULL AND sent_at >= $1::timestamptz) AS sent_estimate,
          (SELECT COUNT(*)::INTEGER FROM analytics_events WHERE created_at >= $1::timestamptz AND event_name IN ('free_limit_hit', 'cta_upgrade')) AS hit_limit_or_upgrade,
@@ -621,6 +622,7 @@ export async function getOwnerOverview(rawRange = "7d") {
       uniqueVisitors: Math.max(Number(pv.unique_visitors || 0), Number(sess.unique_visitors || 0)),
       avgTimeOnSiteSeconds: Number(sess.avg_session_duration || pv.avg_page_duration || 0),
       totalSignups: Number(ut.total_users || 0),
+      testSignups: Number(ut.test_users || 0),
       signupsInRange: Number(signupsInRangeRes[0]?.count || 0),
       activePaidSubscribers: activePaid,
       mrrCents,
@@ -697,6 +699,7 @@ export async function getOwnerOverview(rawRange = "7d") {
       id: u.id,
       businessName: u.business_name,
       email: u.email,
+      isTest: /@example\.invalid$/i.test(String(u.email || "")) || /\.invalid$/i.test(String(u.email || "")),
       plan: u.plan,
       utmSource: u.utm_source || "",
       referrerHost: u.referrer_host || "",

@@ -255,6 +255,7 @@ export function renderQuoteTemplatePage(slug) {
         <div class="hero-actions qt-actions qt-no-print">
           <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
           <button class="btn btn-secondary" type="button" data-print-template>Print this template</button>
+          <a class="link-underlined" href="/free-quote-generator/${escapeHtml(tpl.slug)}">Make your own version of this quote</a>
         </div>
         <p class="hero-friction">Free for 5 quotes a month. No card.</p>
       </div>

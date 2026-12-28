@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { canonicalBaseUrl, loginDelayMs, shareBaseUrl, isDevResetVisible } from "./config.js";
 import { INDEXNOW_KEY_PATH, INDEXNOW_KEY } from "./indexnow.js";
 import { QUOTE_TEMPLATE_SLUGS } from "../views/marketing/quoteTemplates.js";
+import { renderFreeQuoteGeneratorPage } from "../views/marketing/quoteGenerator.js";
 import {
   applyStripeEvent,
   billingConfigured,
@@ -457,6 +458,17 @@ function sitemapXml() {
     "/quote-templates/handyman",
     "/quote-templates/cleaning",
     "/quote-templates/tree-service",
+    "/free-quote-generator",
+    "/free-quote-generator/plumbing",
+    "/free-quote-generator/electrical",
+    "/free-quote-generator/hvac",
+    "/free-quote-generator/landscaping",
+    "/free-quote-generator/pressure-washing",
+    "/free-quote-generator/painting",
+    "/free-quote-generator/roofing",
+    "/free-quote-generator/handyman",
+    "/free-quote-generator/cleaning",
+    "/free-quote-generator/tree-service",
     "/contact",
     "/security",
     "/status",
@@ -805,8 +817,18 @@ async function dispatchRequest(request) {
     if (method === "GET" && pathname === "/contact") {
       return applyHeaders(html(renderContactPage()), request);
     }
+    if (method === "GET" && pathname === "/free-quote-generator") {
+      return applyHeaders(html(renderFreeQuoteGeneratorPage({ loggedIn: Boolean(user) })), request);
+    }
+    const genMatch = pathname.match(/^\/free-quote-generator\/([a-z-]+)$/);
+    if (method === "GET" && genMatch) {
+      if (!QUOTE_TEMPLATE_SLUGS.includes(genMatch[1])) {
+        return applyHeaders(html(renderNotFoundPage(), 404), request);
+      }
+      return applyHeaders(html(renderFreeQuoteGeneratorPage({ trade: genMatch[1], loggedIn: Boolean(user) })), request);
+    }
     if (method === "GET" && pathname === "/demo") {
-      return applyHeaders(new Response(null, { status: 301, headers: { location: "/signup", "cache-control": "public, max-age=3600" } }), request);
+      return applyHeaders(new Response(null, { status: 301, headers: { location: "/free-quote-generator", "cache-control": "public, max-age=3600" } }), request);
     }
     if (method === "POST" && (pathname === "/api/demo-requests" || pathname === "/api/contact")) {
       const ip = clientIp(request) || "anon";

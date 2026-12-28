@@ -1658,7 +1658,7 @@ export async function getPublicEstimateByToken(token) {
             e.changed_after_approval, e.revision, e.esignature_enabled, e.pending_diff_json,
             e.decline_note, e.declined_at,
             e.sent_at, e.approved_at, e.approved_by_name, e.change_request_note, e.change_requested_at,
-            u.business_name, u.timezone, u.timezone_confirmed, u.logo_data_url
+            u.business_name, u.timezone, u.timezone_confirmed, u.logo_data_url, u.plan
      FROM estimates e
      JOIN users u ON u.id = e.owner_id
      WHERE e.share_token = $1`,
@@ -2327,7 +2327,7 @@ export async function getPublicInvoiceByToken(token) {
     `SELECT i.id, i.doc_number, i.share_token, i.customer_name, i.job_title, i.job_site,
             i.payment_instructions, i.payment_methods_json, i.due_label, i.notes, i.status,
             i.subtotal_cents, i.discount_cents, i.tax_rate_bps, i.tax_cents, i.total_cents, i.deposit_cents,
-            i.paid_at, i.created_at, i.invoice_kind, u.business_name, u.timezone, u.timezone_confirmed, u.logo_data_url
+            i.paid_at, i.created_at, i.invoice_kind, u.business_name, u.timezone, u.timezone_confirmed, u.logo_data_url, u.plan
      FROM invoices i
      JOIN users u ON u.id = i.owner_id
      WHERE i.share_token = $1`,

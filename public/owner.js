@@ -428,7 +428,7 @@
             var src = u.utmSource || u.referrerHost || "Direct";
             return (
               "<tr><td><strong>" + esc(u.businessName) + "</strong></td>" +
-              '<td class="mono">' + esc(u.email) + "</td>" +
+              '<td class="mono">' + esc(u.email) + (u.isTest ? ' <span class="pill">Test</span>' : '') + "</td>" +
               '<td><span class="pill ' + (paid ? "pill-paid" : "") + '">' + esc(u.plan) + "</span></td>" +
               '<td class="num">' + fmtInt(u.estimatesThisMonth) + " / " + fmtInt(u.estimatesTotal) + "</td>" +
               '<td class="num">' + fmtInt(u.invoicesTotal) + "</td>" +
