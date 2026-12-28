@@ -316,9 +316,17 @@
     );
   }
 
+  // Early checkpoints so a visit shorter than the first interval still records
+  // time on page if the closing beacon is dropped (common in mobile and in-app browsers).
+  var checkpoints = [3000, 8000, 15000];
+  for (var ci = 0; ci < checkpoints.length; ci++) {
+    setTimeout(function () {
+      if (document.visibilityState === "visible") flush("heartbeat", false);
+    }, checkpoints[ci]);
+  }
   var hbTimer = setInterval(function () {
     if (document.visibilityState === "visible") flush("heartbeat", false);
-  }, 20000);
+  }, 15000);
 
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "hidden") {
@@ -330,6 +338,14 @@
     } else if (document.visibilityState === "visible") {
       visibleSince = Date.now();
     }
+  });
+
+  document.addEventListener("freeze", function () {
+    if (visibleSince) {
+      activeMs += Date.now() - visibleSince;
+      visibleSince = 0;
+    }
+    flush("leave", true);
   });
 
   window.addEventListener("pagehide", function () {

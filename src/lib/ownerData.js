@@ -895,6 +895,55 @@ export async function getOwnerOverview(rawRange = "7d") {
     return { ...step, rate };
   });
 
+  const homepageVisitRows = await sql(
+    `SELECT
+       pv.created_at,
+       pv.duration_seconds,
+       pv.max_scroll_pct,
+       COALESCE(NULLIF(pv.utm_source, ''), NULLIF(s.utm_source, ''), NULLIF(pv.referrer_host, ''), NULLIF(s.referrer_host, ''), 'Direct') AS source,
+       COALESCE(s.device_type, '') AS device_type,
+       COALESCE(s.browser, '') AS browser,
+       COALESCE(s.os, '') AS os,
+       COALESCE(s.screen_width, 0) AS screen_width,
+       COALESCE(s.screen_height, 0) AS screen_height,
+       COALESCE(s.country, '') AS country,
+       COALESCE(s.interacted, FALSE) AS interacted,
+       CASE WHEN s.session_id IS NOT NULL AND ${LIKELY_BOT.replaceAll("analytics_sessions.", "s.").replace(/(?<![.\w])(webdriver|screen_width|screen_height|device_type|interacted|duration_seconds|pageviews_count)\b/g, "s.$1")} THEN TRUE ELSE FALSE END AS likely_bot,
+       CASE WHEN s.user_id IS NOT NULL AND s.user_id IN (${EXCLUDED_USER_IDS}) THEN TRUE ELSE FALSE END AS internal_account
+     FROM analytics_pageviews pv
+     LEFT JOIN analytics_sessions s ON s.session_id = pv.session_id
+     WHERE pv.path = '/'
+       AND pv.created_at >= $1::timestamptz
+     ORDER BY pv.created_at DESC
+     LIMIT 500`,
+    [since],
+  );
+  const homepageVisits = homepageVisitRows.map((row) => ({
+    landedAt: new Date(row.created_at).toISOString(),
+    source: row.source || "Direct",
+    device: row.device_type || "",
+    browser: row.browser || "",
+    os: row.os || "",
+    screen: `${Number(row.screen_width || 0)}x${Number(row.screen_height || 0)}`,
+    country: row.country || "",
+    durationSeconds: Number(row.duration_seconds || 0),
+    scrollPct: Number(row.max_scroll_pct || 0),
+    interacted: Boolean(row.interacted),
+    likelyBot: Boolean(row.likely_bot),
+    internalAccount: Boolean(row.internal_account),
+  }));
+  const countedHome = homepageVisits.filter((v) => !v.likelyBot && !v.internalAccount);
+  const sumDur = countedHome.reduce((n, v) => n + v.durationSeconds, 0);
+  const homepageSummary = {
+    visits: homepageVisits.length,
+    countedVisits: countedHome.length,
+    likelyBotVisits: homepageVisits.filter((v) => v.likelyBot).length,
+    internalAccountVisits: homepageVisits.filter((v) => v.internalAccount).length,
+    avgDurationSeconds: countedHome.length ? Math.round(sumDur / countedHome.length) : 0,
+    zeroDurationVisits: countedHome.filter((v) => v.durationSeconds === 0).length,
+    note: "Homepage pageviews in this range, including likely-bot and internal-account visits flagged separately. No IP addresses or emails.",
+  };
+
   const activity = [...recentPvRes, ...recentEvRes]
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
     .slice(0, 50)
@@ -1048,6 +1097,10 @@ export async function getOwnerOverview(rawRange = "7d") {
       timezones: timezonesRes.map((r) => ({ name: r.name, count: Number(r.count) })),
     },
     activity,
+    homepageVisits: {
+      summary: homepageSummary,
+      visits: homepageVisits,
+    },
   };
 }
 

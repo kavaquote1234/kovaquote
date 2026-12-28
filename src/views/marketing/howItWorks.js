@@ -56,7 +56,7 @@ const STAGES = [
     skips: "Skips: losing 2.9% plus 30 cents on every job and rewriting invoices from scratch.",
     screen: "invoice",
     crop: "hiw-crop-paid",
-    alt: "KovaQuote invoice showing $697.68 amount due and direct Venmo payment handle",
+    alt: "KovaQuote invoice showing $697.68 amount due and How to pay instructions for check, bank transfer, or Zelle",
   },
 ];
 

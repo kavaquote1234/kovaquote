@@ -392,7 +392,7 @@ function renderInvoicingFeature(base) {
 function renderPaymentsFeature(base) {
   const invoicePic = screenPicture({
     name: "invoice",
-    alt: "KovaQuote invoice with direct payment instructions and a kovaquote.com payment link",
+    alt: "KovaQuote invoice with How to pay instructions for check, bank transfer, or Zelle",
     eager: true,
     className: "feat-shot-img",
   });

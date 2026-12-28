@@ -398,14 +398,29 @@ export async function ingestBeacon(request, payload, user = null) {
     const dur = cleanInt(payload.dur, 0, 14400);
     const scroll = cleanInt(payload.scroll, 0, 100);
     if (pageviewKey) {
-      await sql(
+      const updated = await sql(
         `UPDATE analytics_pageviews
          SET duration_seconds = GREATEST(duration_seconds, $1),
              max_scroll_pct = GREATEST(max_scroll_pct, $2),
              user_id = COALESCE(user_id, $3)
-         WHERE pageview_key = $4`,
+         WHERE pageview_key = $4
+         RETURNING pageview_key`,
         [dur, scroll, userId, pageviewKey],
       );
+      // The closing beacon can arrive before the pageview insert commits.
+      // Keep the duration on a stub row; the later insert uses ON CONFLICT DO NOTHING.
+      if (!updated.length) {
+        await sql(
+          `INSERT INTO analytics_pageviews (
+            pageview_key, session_id, visitor_id, user_id, path,
+            started_at, duration_seconds, max_scroll_pct, created_at
+          ) VALUES ($1, $2, $3, $4, $5, NOW(), $6, $7, NOW())
+          ON CONFLICT (pageview_key) DO UPDATE SET
+            duration_seconds = GREATEST(analytics_pageviews.duration_seconds, EXCLUDED.duration_seconds),
+            max_scroll_pct = GREATEST(analytics_pageviews.max_scroll_pct, EXCLUDED.max_scroll_pct)`,
+          [pageviewKey, sessionId, visitorId, userId, path, dur, scroll],
+        );
+      }
     }
     // Update session active duration as sum of its pageviews' durations (bounded to 14400s)
     const interacted = payload.ix === true || payload.ix === 1 || payload.ix === "1" || scroll > 0;

@@ -33,7 +33,7 @@ const MECHANIC_BEATS = [
     body: "Copy every approved line onto an invoice with your own payment methods.",
     screen: "invoice",
     crop: "beat-crop-invoice",
-    alt: "KovaQuote invoice showing amount due and direct Venmo payment handle",
+    alt: "KovaQuote invoice showing amount due and How to pay instructions for check, bank transfer, or Zelle",
   },
 ];
 
@@ -81,7 +81,7 @@ export function renderHomePage() {
   });
   const moneyPic = screenPicture({
     name: "invoice",
-    alt: "KovaQuote Invoice 1042 showing amount due of $697.68 and direct Venmo, check, and bank transfer instructions",
+    alt: "KovaQuote invoice showing amount due of $697.68 and How to pay instructions for check, bank transfer, or Zelle",
     className: "money-shot-img",
   });
 
@@ -92,10 +92,10 @@ export function renderHomePage() {
           <div class="hero-copy">
             <p class="eyebrow">Built for solo and small businesses</p>
             <h1 id="hero-heading" class="display-h1 hero-title">Send a quote in 4&nbsp;minutes.</h1>
-            <p class="lead hero-sub">Write a quote on your phone, send the client a link for no-app e-sign, turn it into an invoice in one tap, and get paid via any payment link or method with a 0% invoice cut.</p>
+            <p class="lead hero-sub">KovaQuote is estimate and invoice software for your phone. Write the quote on site, text your customer a link they can approve with no account, and turn it into an invoice in one tap.</p>
             <div class="hero-actions">
               <a class="btn btn-primary" href="/signup">Start a free quote</a>
-              <a class="link-underlined" href="/free-quote-generator">Try the quote builder without signing up</a>
+              <a class="btn btn-secondary" href="/free-quote-generator">Try the quote builder without signing up</a>
               <a class="link-underlined" href="/how-it-works">See how it works</a>
             </div>
             <p class="hero-friction">Free for 5 quotes a month. No card.</p>
