@@ -42,10 +42,121 @@
     }
   }
 
+  function isInternalUtm(src, med) {
+    var s = String(src || "").trim().toLowerCase();
+    var m = String(med || "").trim().toLowerCase();
+    if (!s) return false;
+    if (s === "product") return false;
+    if (s === "site" || s === "internal") return true;
+    if (s === "seo" && (!m || m === "content")) return true;
+    return false;
+  }
+
+  function isInternalHost(host) {
+    var h = String(host || "").trim().toLowerCase().replace(/^www\./, "");
+    if (!h) return true;
+    return (
+      h === location.hostname.toLowerCase().replace(/^www\./, "") ||
+      h === "kovaquote.com" ||
+      h.slice(-14) === ".kovaquote.com" ||
+      h === "kovaquote.apps.grok.bot" ||
+      h === "localhost" ||
+      h === "127.0.0.1"
+    );
+  }
+
+  function seoStepFromPath(pathname) {
+    var clean = String(pathname || "").split("?")[0].split("#")[0].replace(/\/+$/, "");
+    var m = clean.match(/^\/(guides|templates|compare|industries|quote-templates)\/([a-z0-9-]+)$/i);
+    if (m) return m[1].toLowerCase() + ":" + m[2].toLowerCase();
+    if (clean === "/guides" || clean === "/templates" || clean === "/quote-templates" || clean === "/switch") {
+      return clean.slice(1);
+    }
+    return "";
+  }
+
+  function addStep(list, step) {
+    var clean = String(step || "").trim().toLowerCase().replace(/[^a-z0-9._:-]/g, "").slice(0, 90);
+    if (!clean) return list;
+    if (list.indexOf(clean) < 0) list.push(clean);
+    return list.slice(0, 12);
+  }
+
+  function computeAttribution(pathname, searchParams) {
+    var ft = {};
+    try {
+      ft = JSON.parse(localStorage.getItem("kq_first_touch") || "{}") || {};
+    } catch (_) {
+      ft = {};
+    }
+    if (!ft.landing_path) {
+      ft.landing_path = String(pathname || "/").slice(0, 240);
+    }
+    if (!ft.referrer_host && document.referrer) {
+      try {
+        var rHost = new URL(document.referrer).hostname.toLowerCase().replace(/^www\./, "");
+        if (rHost && !isInternalHost(rHost)) ft.referrer_host = rHost.slice(0, 120);
+      } catch (_) {}
+    }
+
+    var rawSrc = (searchParams.get("utm_source") || "").trim();
+    var rawMed = (searchParams.get("utm_medium") || "").trim();
+    var rawCamp = (searchParams.get("utm_campaign") || "").trim();
+    var rawFrom = (searchParams.get("from") || "").trim();
+    var rawInternal = isInternalUtm(rawSrc, rawMed);
+
+    if (rawSrc && !rawInternal && !ft.utm_source) {
+      ft.utm_source = rawSrc.slice(0, 80);
+      ft.utm_medium = rawMed.slice(0, 80);
+      ft.utm_campaign = rawCamp.slice(0, 120);
+    }
+
+    var steps = Array.isArray(ft.internal_steps) ? ft.internal_steps.slice() : [];
+    var currentStep = "";
+    if (rawInternal) {
+      if (rawSrc.toLowerCase() === "site") {
+        currentStep = (rawMed || rawFrom || "site").toLowerCase();
+      } else if (rawSrc.toLowerCase() === "seo") {
+        currentStep = rawCamp ? "seo:" + rawCamp.toLowerCase() : "seo";
+      } else {
+        currentStep = (rawCamp || rawMed || "internal").toLowerCase();
+      }
+      steps = addStep(steps, currentStep);
+    }
+    if (rawFrom.toLowerCase() === "generator" || pathname.indexOf("/free-quote-generator") === 0) {
+      currentStep = currentStep || "generator";
+      steps = addStep(steps, "generator");
+    }
+    var seoStep = seoStepFromPath(pathname);
+    if (seoStep) {
+      currentStep = currentStep || seoStep;
+      steps = addStep(steps, seoStep);
+    }
+    ft.internal_steps = steps;
+    if (currentStep) ft.internal_source = currentStep;
+
+    try {
+      localStorage.setItem("kq_first_touch", JSON.stringify(ft));
+    } catch (_) {}
+    try {
+      sessionStorage.setItem("kq_signup_source", JSON.stringify({
+        utm_source: ft.utm_source || "",
+        utm_medium: ft.utm_medium || "",
+        utm_campaign: ft.utm_campaign || "",
+        referrer_host: ft.referrer_host || "",
+        landing_path: ft.landing_path || "",
+        internal_source: ft.internal_source || "",
+        internal_steps: ft.internal_steps || [],
+      }));
+    } catch (_) {}
+    return ft;
+  }
+
   var vid = getVisitorId();
   var sid = getSessionId();
   var pvk = uid();
   var params = new URLSearchParams(location.search || "");
+  var attribution = computeAttribution(p, params);
 
   function send(payload, useBeacon) {
     var body = JSON.stringify(payload);
@@ -66,12 +177,32 @@
     } catch (_) {}
   }
 
+  window.kqTrack = function (eventName, label, meta) {
+    if (!eventName) return;
+    send(
+      {
+        type: "event",
+        sid: sid,
+        vid: vid,
+        path: location.pathname || p,
+        name: String(eventName).slice(0, 64),
+        label: String(label || "").slice(0, 160),
+        meta: meta && typeof meta === "object" ? meta : {},
+      },
+      true
+    );
+  };
+
+  window.kqGetAttribution = function () {
+    return attribution;
+  };
+
   var tz = "";
   try {
     tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
   } catch (_) {}
 
-  // Initial pageview
+  // Initial pageview (preserves first-touch external source; sends internal step separately)
   send(
     {
       type: "pageview",
@@ -82,11 +213,17 @@
       qs: (location.search || "").slice(0, 300),
       title: (document.title || "").slice(0, 200),
       ref: (document.referrer || "").slice(0, 500),
+      first_ref: attribution.referrer_host || "",
+      first_utm_source: attribution.utm_source || "",
+      first_utm_medium: attribution.utm_medium || "",
+      first_utm_campaign: attribution.utm_campaign || "",
       utm_source: params.get("utm_source") || "",
       utm_medium: params.get("utm_medium") || "",
       utm_campaign: params.get("utm_campaign") || "",
       utm_content: params.get("utm_content") || "",
       utm_term: params.get("utm_term") || "",
+      internal_source: attribution.internal_source || "",
+      internal_steps: attribution.internal_steps || [],
       sw: window.screen ? window.screen.width : 0,
       sh: window.screen ? window.screen.height : 0,
       lang: navigator.language || "",

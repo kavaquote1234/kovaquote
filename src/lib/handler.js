@@ -33,6 +33,7 @@ import {
   verifyOwnerPasscode,
 } from "./ownerAuth.js";
 import { buildOwnerCsv, getOwnerOverview, normalizeRange } from "./ownerData.js";
+import { internalStepFromParams, isInternalHost, isInternalUtm, mergeInternalSteps } from "./accountFilter.js";
 import { renderOwnerDashboardPage, renderOwnerLoginPage } from "../views/owner.js";
 import {
   applyHeaders,
@@ -131,6 +132,8 @@ import { renderMarketingPricingPage } from "../views/marketing/pricing.js";
 import { renderFeaturesHubPage, renderFeaturePage } from "../views/marketing/features.js";
 import { renderIndustriesHubPage, renderIndustryPage } from "../views/marketing/industries.js";
 import { renderCustomersHubPage, renderCaseStudyPage, renderSwitchPage, renderComparePage } from "../views/marketing/compare.js";
+import { renderGuidesIndexPage, renderSeoPage, renderTemplatesIndexPage } from "../views/marketing/seoContent.js";
+import { SEO_PAGES } from "../views/marketing/seoPagesData.js";
 import { sql } from "./db.js";
 import { renderAboutPage, renderQuoteTemplatesHubPage, renderQuoteTemplatePage, renderContactPage, renderSecurityPage } from "../views/marketing/company.js";
 import { renderLegalPage, renderThanksPage, renderErrorPage, renderStatusPage } from "../views/marketing/tier3.js";
@@ -387,6 +390,8 @@ Allow: /industries
 Allow: /pricing
 Allow: /customers
 Allow: /switch
+Allow: /guides
+Allow: /templates
 Allow: /compare
 Allow: /about
 Allow: /quote-templates
@@ -446,6 +451,9 @@ function sitemapXml() {
     "/switch",
     "/compare/jobber",
     "/compare/joist",
+    "/guides",
+    "/templates",
+    ...SEO_PAGES.map((p) => p.path),
     "/about",
     "/quote-templates",
     "/quote-templates/plumbing",
@@ -489,19 +497,88 @@ ${urls}
 
 function signupSourceFrom(request, url, body = {}) {
   const referer = request.headers.get("referer") || "";
-  let referrerHost = body.referrer_host || "";
-  if (!referrerHost && referer) {
+  let referrerHost = String(body.referrer_host || "").trim();
+  if (referrerHost && isInternalHost(referrerHost)) referrerHost = "";
+  let refererPath = "";
+  if (referer) {
     try {
-      referrerHost = new URL(referer).hostname;
+      const refUrl = new URL(referer);
+      if (!referrerHost && !isInternalHost(refUrl.hostname)) {
+        referrerHost = refUrl.hostname.toLowerCase().replace(/^www\./, "");
+      }
+      if (isInternalHost(refUrl.hostname)) {
+        refererPath = refUrl.pathname || "";
+      }
     } catch {
-      referrerHost = "";
+      // ignore invalid referer
     }
   }
+
+  const bodySrc = String(body.utm_source || "").trim();
+  const bodyMed = String(body.utm_medium || "").trim();
+  const bodyCamp = String(body.utm_campaign || "").trim();
+  const urlSrc = String(url.searchParams.get("utm_source") || "").trim();
+  const urlMed = String(url.searchParams.get("utm_medium") || "").trim();
+  const urlCamp = String(url.searchParams.get("utm_campaign") || "").trim();
+  const urlFrom = String(url.searchParams.get("from") || body.from || "").trim();
+
+  const bodyIsInternal = isInternalUtm(bodySrc, bodyMed);
+  const urlIsInternal = isInternalUtm(urlSrc, urlMed);
+
+  let utm_source = "";
+  let utm_medium = "";
+  let utm_campaign = "";
+  if (bodySrc && !bodyIsInternal) {
+    utm_source = bodySrc;
+    utm_medium = bodyMed;
+    utm_campaign = bodyCamp;
+  } else if (urlSrc && !urlIsInternal) {
+    utm_source = urlSrc;
+    utm_medium = urlMed;
+    utm_campaign = urlCamp;
+  }
+
+  let existingSteps = [];
+  if (typeof body.internal_steps === "string" && body.internal_steps.trim()) {
+    try {
+      const parsed = JSON.parse(body.internal_steps);
+      if (Array.isArray(parsed)) existingSteps = parsed;
+    } catch {
+      existingSteps = body.internal_steps.split(",").map((s) => s.trim()).filter(Boolean);
+    }
+  } else if (Array.isArray(body.internal_steps)) {
+    existingSteps = body.internal_steps;
+  }
+
+  let internalSteps = mergeInternalSteps(existingSteps, body.internal_source || "");
+  if (bodyIsInternal) {
+    internalSteps = mergeInternalSteps(
+      internalSteps,
+      internalStepFromParams({ utmSource: bodySrc, utmMedium: bodyMed, utmCampaign: bodyCamp, from: urlFrom }),
+    );
+  }
+  if (urlIsInternal || urlFrom) {
+    internalSteps = mergeInternalSteps(
+      internalSteps,
+      internalStepFromParams({ utmSource: urlSrc, utmMedium: urlMed, utmCampaign: urlCamp, from: urlFrom }),
+    );
+  }
+  const landingPath = String(body.landing_path || refererPath || "").trim().split("?")[0].split("#")[0];
+  if (landingPath) {
+    internalSteps = mergeInternalSteps(internalSteps, internalStepFromParams({ path: landingPath }));
+  }
+  const internalSource =
+    String(body.internal_source || "").trim() ||
+    (internalSteps.length ? internalSteps[internalSteps.length - 1] : "");
+
   return {
-    utm_source: body.utm_source || url.searchParams.get("utm_source") || "",
-    utm_medium: body.utm_medium || url.searchParams.get("utm_medium") || "",
-    utm_campaign: body.utm_campaign || url.searchParams.get("utm_campaign") || "",
+    utm_source,
+    utm_medium,
+    utm_campaign,
     referrer_host: referrerHost,
+    landing_path: landingPath.startsWith("/") ? landingPath : "",
+    internal_source: internalSource,
+    internal_steps: internalSteps,
   };
 }
 
@@ -804,6 +881,16 @@ async function dispatchRequest(request) {
     if (method === "GET" && cmpMatch) {
       return applyHeaders(html(renderComparePage(cmpMatch[1])), request);
     }
+    if (method === "GET" && pathname === "/guides") {
+      return applyHeaders(html(renderGuidesIndexPage()), request);
+    }
+    if (method === "GET" && pathname === "/templates") {
+      return applyHeaders(html(renderTemplatesIndexPage()), request);
+    }
+    if (method === "GET" && (pathname.startsWith("/guides/") || pathname.startsWith("/templates/") || pathname.startsWith("/compare/"))) {
+      const seoHtml = renderSeoPage(pathname);
+      if (seoHtml) return applyHeaders(html(seoHtml), request);
+    }
     if (method === "GET" && pathname === "/about") {
       return applyHeaders(html(renderAboutPage()), request);
     }
@@ -927,6 +1014,13 @@ async function dispatchRequest(request) {
             source: signupSourceFrom(request, url, body),
           });
           if (created.created && created.user?.id) {
+            const kqSid = String(body.kq_sid || "").trim().slice(0, 64);
+            if (kqSid) {
+              sql(
+                "UPDATE analytics_sessions SET user_id = COALESCE(user_id, $1) WHERE session_id = $2",
+                [created.user.id, kqSid],
+              ).catch(() => {});
+            }
             trackServerEvent(request, { userId: created.user.id, eventName: "signup_completed", path: "/signup", label: created.user.business_name || "" });
           }
           const notice = "If this email can be used, the account is ready. Log in to continue.";

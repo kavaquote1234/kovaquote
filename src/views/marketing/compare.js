@@ -1,5 +1,6 @@
 import { marketingShell } from "../marketingShell.js";
 import { screenPicture, orgJsonLdObject, breadcrumbJsonLd } from "./helpers.js";
+import { SEO_COMPARE_PAGES } from "./seoContent.js";
 import { canonicalBaseUrl } from "../../lib/config.js";
 import { escapeHtml } from "../../lib/security.js";
 
@@ -272,10 +273,20 @@ export function renderSwitchPage() {
             <a class="trade-link" href="/compare/joist">
               <span class="trade-num mono">02</span>
               <span class="trade-name">Compare Joist</span>
-              <span class="trade-detail">Joist ($10–$32/mo, no free tier) vs KovaQuote (permanent 5-quote Free tier, $19/mo Unlimited).</span>
+              <span class="trade-detail">Joist ($10–$100/mo across Basics, Pro, Elite, and Run; no free tier) vs KovaQuote (permanent 5-quote Free tier, $19/mo Unlimited).</span>
               <span class="trade-arrow mono" aria-hidden="true">-&gt;</span>
             </a>
           </li>
+          ${SEO_COMPARE_PAGES.map(
+            (p, idx) => `<li class="trade-row">
+            <a class="trade-link" href="${escapeHtml(p.path)}">
+              <span class="trade-num mono">${String(idx + 3).padStart(2, "0")}</span>
+              <span class="trade-name">${escapeHtml(p.h1)}</span>
+              <span class="trade-detail">${escapeHtml(p.metaDescription)}</span>
+              <span class="trade-arrow mono" aria-hidden="true">-&gt;</span>
+            </a>
+          </li>`,
+          ).join("")}
         </ul>
       </div>
     </section>
@@ -347,14 +358,14 @@ const COMPARISONS = {
     slug: "joist",
     competitor: "Joist",
     metaTitle: "KovaQuote vs Joist — 2026 pricing and fit comparison",
-    metaDesc: "Compare KovaQuote (permanent 5-quote Free tier, $19/mo Unlimited, 0% direct pay) against Joist ($10–$32/mo, no free plan). Honest side-by-side.",
+    metaDesc: "Compare KovaQuote (permanent 5-quote Free tier, $19/mo Unlimited, 0% direct pay) against Joist ($10/mo Basics up to $100/mo Run; no free plan). Honest side-by-side.",
     eyebrow: "Compare / Joist (Dec 2026)",
     h1: "KovaQuote vs Joist for independent contractors.",
-    lead: "Joist dropped its free tier and now charges $10 to $32/month. KovaQuote keeps a permanent 5-estimate Free plan and flat $19/month Unlimited pricing with 0% payment fees.",
+    lead: "Joist dropped its free tier and charges from $10/month for Basics up to $100/month regular for Run (with Pro and Elite in between). KovaQuote keeps a permanent 5-estimate Free plan and flat $19/month Unlimited pricing with 0% payment fees.",
     rows: [
       ["Permanent free tier", "5 estimates / month ($0)", "No free tier (removed)"],
-      ["Entry paid plan", "Unlimited at $19 / month", "Starter at $10 / mo (capped at 5 docs)"],
-      ["Pro / Unlimited monthly", "$19 / month", "$17 / mo Pro, $32 / mo Elite"],
+      ["Entry paid plan", "Unlimited at $19 / month", "Basics at $10 / mo (capped at 5 docs)"],
+      ["Higher tiers (monthly)", "$19 / month (all features)", "Pro ($17/mo), Elite ($32/mo), Run ($100/mo regular)"],
       ["Yearly Unlimited", "$149 / year ($12.42/mo)", "Higher on Elite tier"],
       ["Invoice payment cut", "0% (any payment link or method)", "Optional card processing fees apply"],
       ["Customer approval login", "No login required", "Link approval"],
@@ -434,6 +445,31 @@ export function renderComparePage(slug) {
             </div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section class="band band-paper" aria-labelledby="cmp-more-heading">
+      <div class="container">
+        <div class="trades-head">
+          <p class="eyebrow">More comparisons</p>
+          <h2 id="cmp-more-heading" class="display-h2">Compare other estimating and invoicing apps</h2>
+        </div>
+        <ul class="trade-list">
+          <li class="trade-row"><a class="trade-link" href="/compare/${cmp.otherSlug}">
+            <span class="trade-num mono">01</span>
+            <span class="trade-name">Compare ${escapeHtml(cmp.otherName)}</span>
+            <span class="trade-detail">Side-by-side pricing and fit check against ${escapeHtml(cmp.otherName)}.</span>
+            <span class="trade-arrow mono" aria-hidden="true">-&gt;</span>
+          </a></li>
+          ${SEO_COMPARE_PAGES.map(
+            (p, idx) => `<li class="trade-row"><a class="trade-link" href="${escapeHtml(p.path)}">
+              <span class="trade-num mono">${String(idx + 2).padStart(2, "0")}</span>
+              <span class="trade-name">${escapeHtml(p.h1)}</span>
+              <span class="trade-detail">${escapeHtml(p.metaDescription)}</span>
+              <span class="trade-arrow mono" aria-hidden="true">-&gt;</span>
+            </a></li>`,
+          ).join("")}
+        </ul>
       </div>
     </section>
 

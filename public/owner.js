@@ -240,6 +240,33 @@
       })
       .join("");
 
+    // 3b. Funnel by Original Source
+    var fbsEl = $("funnel-by-source-table");
+    if (fbsEl) {
+      if (data.funnelBySource && data.funnelBySource.length) {
+        fbsEl.innerHTML =
+          "<table><thead><tr><th>Original Source</th><th class='num'>Gen Visits</th><th class='num'>Drafts</th><th class='num'>Gen Send</th><th class='num'>Signup Views</th><th class='num'>Signups</th><th class='num'>1st Est Sent</th><th class='num'>Upgrade Clicks</th><th class='num'>Paid</th></tr></thead><tbody>" +
+          data.funnelBySource
+            .map(function (row) {
+              return (
+                "<tr><td><strong>" + esc(row.source) + "</strong></td>" +
+                '<td class="num">' + fmtInt(row.generatorVisits) + "</td>" +
+                '<td class="num">' + fmtInt(row.generatorDraftsStarted) + "</td>" +
+                '<td class="num">' + fmtInt(row.generatorSendClicks) + "</td>" +
+                '<td class="num">' + fmtInt(row.signupPageViews) + "</td>" +
+                '<td class="num">' + fmtInt(row.signups) + "</td>" +
+                '<td class="num">' + fmtInt(row.firstEstimateSent) + "</td>" +
+                '<td class="num">' + fmtInt(row.upgradeClicks) + "</td>" +
+                '<td class="num">' + fmtInt(row.paid) + "</td></tr>"
+              );
+            })
+            .join("") +
+          "</tbody></table>";
+      } else {
+        fbsEl.innerHTML = '<div class="empty-state">No funnel activity recorded in this range yet.</div>';
+      }
+    }
+
     // Engagement panel
     var totalNR = e.newSessions + e.returningSessions;
     var newPct = totalNR > 0 ? Math.round((e.newSessions / totalNR) * 100) : 0;
@@ -421,14 +448,20 @@
     // 8. Users Table
     if (data.users.length) {
       $("users-table").innerHTML =
-        "<table><thead><tr><th>Business</th><th>Email</th><th>Plan</th><th class='num'>Est (Mo / Total)</th><th class='num'>Invoices</th><th>Source</th><th>Last Active</th><th>Signed Up</th></tr></thead><tbody>" +
+        "<table><thead><tr><th>Business</th><th>Email</th><th>Plan</th><th class='num'>Est (Mo / Total)</th><th class='num'>Invoices</th><th>Original Source</th><th>Last Active</th><th>Signed Up</th></tr></thead><tbody>" +
         data.users
           .map(function (u) {
             var paid = u.plan === "monthly" || u.plan === "yearly";
-            var src = u.utmSource || u.referrerHost || "Direct";
+            var src = u.utmSource
+              ? u.utmSource + (u.utmMedium ? " / " + u.utmMedium : "")
+              : u.referrerHost || "Direct";
+            if (u.internalSource) src += " (" + u.internalSource + ")";
+            var badges =
+              (u.isInternal ? ' <span class="pill">Internal</span>' : "") +
+              (u.isTest ? ' <span class="pill">Test</span>' : "");
             return (
               "<tr><td><strong>" + esc(u.businessName) + "</strong></td>" +
-              '<td class="mono">' + esc(u.email) + (u.isTest ? ' <span class="pill">Test</span>' : '') + "</td>" +
+              '<td class="mono">' + esc(u.email) + badges + "</td>" +
               '<td><span class="pill ' + (paid ? "pill-paid" : "") + '">' + esc(u.plan) + "</span></td>" +
               '<td class="num">' + fmtInt(u.estimatesThisMonth) + " / " + fmtInt(u.estimatesTotal) + "</td>" +
               '<td class="num">' + fmtInt(u.invoicesTotal) + "</td>" +

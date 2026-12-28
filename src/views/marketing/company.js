@@ -1,5 +1,6 @@
 import { marketingShell } from "../marketingShell.js";
 import { orgJsonLdObject, breadcrumbJsonLd } from "./helpers.js";
+import { renderRelatedSeoBand } from "./seoContent.js";
 import { canonicalBaseUrl } from "../../lib/config.js";
 import { escapeHtml } from "../../lib/security.js";
 import { QUOTE_TEMPLATES, findQuoteTemplate } from "./quoteTemplates.js";
@@ -185,7 +186,8 @@ export function renderQuoteTemplatesHubPage() {
           <h2 id="qt-close-heading" class="display-h2 close-title">Save your own line items once and reuse them on every job.</h2>
           <div class="close-actions">
             <a class="btn btn-primary" href="/signup">Start free &mdash; no card</a>
-            <a class="link-underlined" href="/how-it-works">See how it works</a>
+            <a class="link-underlined" href="/templates">More estimate &amp; invoice templates</a>
+            <a class="link-underlined" href="/guides">Pricing &amp; estimating guides</a>
           </div>
           <p class="hero-friction">Free for 5 quotes a month. No card.</p>
         </div>
@@ -357,6 +359,8 @@ export function renderQuoteTemplatePage(slug) {
         </div>
       </div>
     </section>
+
+    ${renderRelatedSeoBand(tpl.slug, `Related ${tpl.trade.toLowerCase()} guides and templates`)}
 
     <section class="band band-raised qt-no-print" aria-labelledby="qt-more-heading">
       <div class="container">

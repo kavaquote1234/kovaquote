@@ -3,6 +3,12 @@ import { sql } from "./db.js";
 import { ensureAnalyticsTables } from "./analytics.js";
 import { FREE_ESTIMATE_LIMIT, PLAN_MONTHLY_CENTS, PLAN_YEARLY_CENTS } from "./config.js";
 import { csvCell } from "./security.js";
+import {
+  classifyOriginalSource,
+  excludedUserWhereSql,
+  isTestEmail,
+  realUserWhereSql,
+} from "./accountFilter.js";
 
 const STRIPE_API_VERSION = "2026-12-16.endive";
 const STRIPE_CACHE_TTL_MS = 60_000;
@@ -28,7 +34,6 @@ function startOfTodayPT() {
     day: "2-digit",
   });
   const parts = Object.fromEntries(fmt.formatToParts(now).map((p) => [p.type, p.value]));
-  // Compute UTC timestamp corresponding to 00:00 America/Los_Angeles
   const probe = new Date(`${parts.year}-${parts.month}-${parts.day}T08:00:00Z`);
   const tzHour = Number(
     new Intl.DateTimeFormat("en-US", {
@@ -55,16 +60,131 @@ function classifyChannel(utmSource, referrerHost) {
   const host = String(referrerHost || "").toLowerCase();
   const hay = `${src} ${host}`;
   if (!src && !host) return "Direct";
+  if (src === "product") return "Quote Footer";
   if (/facebook|fb\.com|fb\.me|\bfb\b/.test(hay)) return "Facebook";
   if (/bluesky|bsky\.app/.test(hay)) return "Bluesky";
   if (/mastodon|mstdn|fosstodon/.test(hay)) return "Mastodon";
-  if (/tumblr|t\.umblr/.test(hay)) return "Tumblr";
+  if (/tumblr|t\.umblr\.com/.test(hay)) return "Tumblr";
   if (/google\.|\bgoogle\b/.test(hay)) return "Google";
+  if (/bing\.|duckduckgo\.|search\.yahoo\.|search\.brave\./.test(hay)) return "Search";
   if (/reddit/.test(hay)) return "Reddit";
   return "Other";
 }
 
-async function fetchStripeSummary() {
+export function buildExcludedAccountSets(rows = []) {
+  const userIds = new Set();
+  const emails = new Set();
+  const customerIds = new Set();
+  const subscriptionIds = new Set();
+  for (const r of rows) {
+    if (r.id != null) userIds.add(String(r.id));
+    if (r.email) emails.add(String(r.email).trim().toLowerCase());
+    if (r.stripe_customer_id) customerIds.add(String(r.stripe_customer_id).trim());
+    if (r.stripe_subscription_id) subscriptionIds.add(String(r.stripe_subscription_id).trim());
+  }
+  return { userIds, emails, customerIds, subscriptionIds };
+}
+
+export function isExcludedStripeObject(obj, excluded) {
+  if (!obj) return false;
+  const sets = excluded || { userIds: new Set(), emails: new Set(), customerIds: new Set(), subscriptionIds: new Set() };
+  const uidCandidates = [
+    obj.client_reference_id,
+    obj.metadata?.user_id,
+    obj.subscription_details?.metadata?.user_id,
+  ];
+  for (const uid of uidCandidates) {
+    if (uid != null && sets.userIds.has(String(uid).trim())) return true;
+  }
+  const cust = typeof obj.customer === "string" ? obj.customer : obj.customer?.id;
+  if (cust && sets.customerIds.has(String(cust).trim())) return true;
+  const sub = typeof obj.subscription === "string" ? obj.subscription : obj.subscription?.id;
+  if (sub && sets.subscriptionIds.has(String(sub).trim())) return true;
+  if (obj.id && sets.subscriptionIds.has(String(obj.id).trim())) return true;
+
+  const emailCandidates = [
+    obj.customer_details?.email,
+    obj.customer_email,
+    obj.customer?.email,
+    obj.receipt_email,
+  ];
+  for (const email of emailCandidates) {
+    const clean = String(email || "").trim().toLowerCase();
+    if (!clean) continue;
+    if (sets.emails.has(clean) || isTestEmail(clean)) return true;
+  }
+  return false;
+}
+
+export function filterStripeData({ subscriptions = [], checkouts = [], invoices = [] }, excluded) {
+  const realSubs = subscriptions.filter((s) => !isExcludedStripeObject(s, excluded));
+  const realCheckouts = checkouts.filter((c) => !isExcludedStripeObject(c, excluded));
+  const realInvoices = invoices.filter((i) => !isExcludedStripeObject(i, excluded));
+
+  let monthlyCount = 0;
+  let yearlyCount = 0;
+  let mrrCents = 0;
+  const recentSubscriptions = [];
+
+  for (const sub of realSubs) {
+    const item = sub.items?.data?.[0];
+    const price = item?.price;
+    const unit = Number(price?.unit_amount || 0);
+    const qty = Number(item?.quantity || 1);
+    const interval = price?.recurring?.interval || "month";
+    if (interval === "year") {
+      yearlyCount += 1;
+      mrrCents += Math.round((unit * qty) / 12);
+    } else {
+      monthlyCount += 1;
+      mrrCents += unit * qty;
+    }
+    recentSubscriptions.push({
+      id: sub.id,
+      status: sub.status,
+      plan: interval === "year" ? "yearly" : "monthly",
+      amountCents: unit * qty,
+      interval,
+      createdAt: sub.created ? new Date(sub.created * 1000).toISOString() : null,
+      currentPeriodEnd: sub.current_period_end ? new Date(sub.current_period_end * 1000).toISOString() : null,
+    });
+  }
+
+  const checkoutsStarted = realCheckouts.length;
+  const checkoutsCompleted = realCheckouts.filter((c) => c.status === "complete").length;
+  const abandonmentPct =
+    checkoutsStarted > 0 ? Math.round(((checkoutsStarted - checkoutsCompleted) / checkoutsStarted) * 100) : 0;
+
+  const recentCheckouts = realCheckouts.slice(0, 15).map((c) => ({
+    id: c.id,
+    status: c.status || "open",
+    paymentStatus: c.payment_status || "",
+    amountTotalCents: Number(c.amount_total || 0),
+    customerEmail: c.customer_details?.email || c.customer_email || "",
+    createdAt: c.created ? new Date(c.created * 1000).toISOString() : null,
+  }));
+
+  let totalRevenueCents = 0;
+  for (const inv of realInvoices) {
+    totalRevenueCents += Number(inv.amount_paid || 0);
+  }
+
+  return {
+    activeSubscriptions: realSubs.length,
+    monthlyCount,
+    yearlyCount,
+    mrrCents,
+    arrCents: mrrCents * 12,
+    checkoutsStarted,
+    checkoutsCompleted,
+    abandonmentPct,
+    totalRevenueCents,
+    recentCheckouts,
+    recentSubscriptions: recentSubscriptions.slice(0, 15),
+  };
+}
+
+async function fetchStripeSummary(excludedSets) {
   const key = (process.env.STRIPE_SECRET_KEY || "").trim();
   if (!key || process.env.NODE_ENV === "test") {
     return {
@@ -98,69 +218,19 @@ async function fetchStripeSummary() {
         stripe.invoices.list({ status: "paid", limit: 100 }),
       ]);
 
-      let monthlyCount = 0;
-      let yearlyCount = 0;
-      let mrrCents = 0;
-      const recentSubscriptions = [];
-
-      for (const sub of subsRes.data || []) {
-        const item = sub.items?.data?.[0];
-        const price = item?.price;
-        const unit = Number(price?.unit_amount || 0);
-        const qty = Number(item?.quantity || 1);
-        const interval = price?.recurring?.interval || "month";
-        if (interval === "year") {
-          yearlyCount += 1;
-          mrrCents += Math.round((unit * qty) / 12);
-        } else {
-          monthlyCount += 1;
-          mrrCents += unit * qty;
-        }
-        recentSubscriptions.push({
-          id: sub.id,
-          status: sub.status,
-          plan: interval === "year" ? "yearly" : "monthly",
-          amountCents: unit * qty,
-          interval,
-          createdAt: sub.created ? new Date(sub.created * 1000).toISOString() : null,
-          currentPeriodEnd: sub.current_period_end ? new Date(sub.current_period_end * 1000).toISOString() : null,
-        });
-      }
-
-      const checkouts = checkoutsRes.data || [];
-      const checkoutsStarted = checkouts.length;
-      const checkoutsCompleted = checkouts.filter((c) => c.status === "complete").length;
-      const abandonmentPct =
-        checkoutsStarted > 0 ? Math.round(((checkoutsStarted - checkoutsCompleted) / checkoutsStarted) * 100) : 0;
-
-      const recentCheckouts = checkouts.slice(0, 15).map((c) => ({
-        id: c.id,
-        status: c.status || "open",
-        paymentStatus: c.payment_status || "",
-        amountTotalCents: Number(c.amount_total || 0),
-        customerEmail: c.customer_details?.email || c.customer_email || "",
-        createdAt: c.created ? new Date(c.created * 1000).toISOString() : null,
-      }));
-
-      let totalRevenueCents = 0;
-      for (const inv of invoicesRes.data || []) {
-        totalRevenueCents += Number(inv.amount_paid || 0);
-      }
+      const filtered = filterStripeData(
+        {
+          subscriptions: subsRes.data || [],
+          checkouts: checkoutsRes.data || [],
+          invoices: invoicesRes.data || [],
+        },
+        excludedSets,
+      );
 
       const data = {
         configured: true,
         error: null,
-        activeSubscriptions: (subsRes.data || []).length,
-        monthlyCount,
-        yearlyCount,
-        mrrCents,
-        arrCents: mrrCents * 12,
-        checkoutsStarted,
-        checkoutsCompleted,
-        abandonmentPct,
-        totalRevenueCents,
-        recentCheckouts,
-        recentSubscriptions: recentSubscriptions.slice(0, 15),
+        ...filtered,
       };
       stripeCache.data = data;
       stripeCache.fetchedAt = Date.now();
@@ -197,6 +267,20 @@ export async function getOwnerOverview(rawRange = "7d") {
 
   await ensureAnalyticsTables();
 
+  const REAL_U = realUserWhereSql("u");
+  const REAL_BARE = realUserWhereSql("");
+  const EXCLUDED_BARE = excludedUserWhereSql("");
+  const EXCLUDED_USER_IDS = `SELECT id FROM users WHERE ${EXCLUDED_BARE}`;
+  const EXCLUDED_SESSIONS = `SELECT session_id FROM analytics_sessions WHERE user_id IN (${EXCLUDED_USER_IDS})`;
+  const REAL_SESS = `(user_id IS NULL OR user_id NOT IN (${EXCLUDED_USER_IDS}))`;
+  const REAL_PV = `(user_id IS NULL OR user_id NOT IN (${EXCLUDED_USER_IDS})) AND (session_id = '' OR session_id NOT IN (${EXCLUDED_SESSIONS}))`;
+  const REAL_EV = REAL_PV;
+
+  const excludedAccountsRows = await sql(
+    `SELECT id, email, stripe_customer_id, stripe_subscription_id FROM users WHERE ${EXCLUDED_BARE}`,
+  );
+  const excludedSets = buildExcludedAccountSets(excludedAccountsRows);
+
   const [
     liveRes,
     pvSummaryRes,
@@ -226,13 +310,19 @@ export async function getOwnerOverview(rawRange = "7d") {
     savedItemsRes,
     demoReqRes,
     funnelRes,
+    funnelGenVisitsRes,
+    funnelSignupViewsRes,
+    funnelEventsBySourceRes,
+    funnelUsersBySourceRes,
     usersListRes,
     recentPvRes,
     recentEvRes,
     stripeSummary,
   ] = await Promise.all([
     sql(
-      "SELECT COUNT(DISTINCT visitor_id)::INTEGER AS live_visitors FROM analytics_sessions WHERE last_seen_at >= NOW() - INTERVAL '5 minutes'",
+      `SELECT COUNT(DISTINCT visitor_id)::INTEGER AS live_visitors
+       FROM analytics_sessions
+       WHERE last_seen_at >= NOW() - INTERVAL '5 minutes' AND ${REAL_SESS}`,
     ),
     sql(
       `SELECT
@@ -242,7 +332,7 @@ export async function getOwnerOverview(rawRange = "7d") {
          COALESCE(ROUND(AVG(duration_seconds)), 0)::INTEGER AS avg_page_duration,
          COALESCE(ROUND(AVG(max_scroll_pct)), 0)::INTEGER AS avg_scroll_pct
        FROM analytics_pageviews
-       WHERE created_at >= $1::timestamptz`,
+       WHERE created_at >= $1::timestamptz AND ${REAL_PV}`,
       [since],
     ),
     sql(
@@ -255,7 +345,7 @@ export async function getOwnerOverview(rawRange = "7d") {
          COUNT(*) FILTER (WHERE is_returning = TRUE)::INTEGER AS returning_sessions,
          COUNT(*) FILTER (WHERE is_returning = FALSE)::INTEGER AS new_sessions
        FROM analytics_sessions
-       WHERE started_at >= $1::timestamptz`,
+       WHERE started_at >= $1::timestamptz AND ${REAL_SESS}`,
       [since],
     ),
     sql(
@@ -264,7 +354,7 @@ export async function getOwnerOverview(rawRange = "7d") {
          COUNT(*)::INTEGER AS views,
          COUNT(DISTINCT visitor_id)::INTEGER AS visitors
        FROM analytics_pageviews
-       WHERE created_at >= $1::timestamptz
+       WHERE created_at >= $1::timestamptz AND ${REAL_PV}
        GROUP BY 1
        ORDER BY 1 ASC`,
       [since],
@@ -274,7 +364,7 @@ export async function getOwnerOverview(rawRange = "7d") {
          DATE_TRUNC('${bucketUnit}', created_at) AS bucket,
          COUNT(*)::INTEGER AS signups
        FROM users
-       WHERE created_at >= $1::timestamptz AND lower(email) NOT LIKE '%@example.invalid' AND lower(email) NOT LIKE '%.invalid'
+       WHERE created_at >= $1::timestamptz AND ${REAL_BARE}
        GROUP BY 1
        ORDER BY 1 ASC`,
       [since],
@@ -282,14 +372,14 @@ export async function getOwnerOverview(rawRange = "7d") {
     sql(
       `SELECT utm_source, referrer_host, COUNT(*)::INTEGER AS sessions, COUNT(DISTINCT visitor_id)::INTEGER AS visitors
        FROM analytics_sessions
-       WHERE started_at >= $1::timestamptz
+       WHERE started_at >= $1::timestamptz AND ${REAL_SESS}
        GROUP BY utm_source, referrer_host`,
       [since],
     ),
     sql(
       `SELECT referrer_host AS domain, COUNT(*)::INTEGER AS sessions, COUNT(DISTINCT visitor_id)::INTEGER AS visitors
        FROM analytics_sessions
-       WHERE started_at >= $1::timestamptz AND referrer_host <> ''
+       WHERE started_at >= $1::timestamptz AND referrer_host <> '' AND ${REAL_SESS}
        GROUP BY referrer_host
        ORDER BY sessions DESC
        LIMIT 15`,
@@ -302,6 +392,7 @@ export async function getOwnerOverview(rawRange = "7d") {
          COUNT(DISTINCT visitor_id)::INTEGER AS visitors
        FROM analytics_sessions
        WHERE started_at >= $1::timestamptz
+         AND ${REAL_SESS}
          AND (utm_source <> '' OR utm_medium <> '' OR utm_campaign <> '')
        GROUP BY utm_source, utm_medium, utm_campaign
        ORDER BY sessions DESC
@@ -316,7 +407,7 @@ export async function getOwnerOverview(rawRange = "7d") {
          COALESCE(ROUND(AVG(duration_seconds)), 0)::INTEGER AS avg_duration,
          COALESCE(ROUND(AVG(max_scroll_pct)), 0)::INTEGER AS avg_scroll
        FROM analytics_pageviews
-       WHERE created_at >= $1::timestamptz
+       WHERE created_at >= $1::timestamptz AND ${REAL_PV}
        GROUP BY path
        ORDER BY views DESC
        LIMIT 25`,
@@ -325,7 +416,7 @@ export async function getOwnerOverview(rawRange = "7d") {
     sql(
       `SELECT entry_path AS path, COUNT(*)::INTEGER AS entries
        FROM analytics_sessions
-       WHERE started_at >= $1::timestamptz
+       WHERE started_at >= $1::timestamptz AND ${REAL_SESS}
        GROUP BY entry_path
        ORDER BY entries DESC
        LIMIT 15`,
@@ -334,7 +425,7 @@ export async function getOwnerOverview(rawRange = "7d") {
     sql(
       `SELECT exit_path AS path, COUNT(*)::INTEGER AS exits
        FROM analytics_sessions
-       WHERE started_at >= $1::timestamptz
+       WHERE started_at >= $1::timestamptz AND ${REAL_SESS}
        GROUP BY exit_path
        ORDER BY exits DESC
        LIMIT 15`,
@@ -342,72 +433,83 @@ export async function getOwnerOverview(rawRange = "7d") {
     ),
     sql(
       `SELECT device_type AS name, COUNT(*)::INTEGER AS count
-       FROM analytics_sessions WHERE started_at >= $1::timestamptz
+       FROM analytics_sessions WHERE started_at >= $1::timestamptz AND ${REAL_SESS}
        GROUP BY device_type ORDER BY count DESC`,
       [since],
     ),
     sql(
       `SELECT browser AS name, COUNT(*)::INTEGER AS count
-       FROM analytics_sessions WHERE started_at >= $1::timestamptz
+       FROM analytics_sessions WHERE started_at >= $1::timestamptz AND ${REAL_SESS}
        GROUP BY browser ORDER BY count DESC LIMIT 10`,
       [since],
     ),
     sql(
       `SELECT os AS name, COUNT(*)::INTEGER AS count
-       FROM analytics_sessions WHERE started_at >= $1::timestamptz
+       FROM analytics_sessions WHERE started_at >= $1::timestamptz AND ${REAL_SESS}
        GROUP BY os ORDER BY count DESC LIMIT 10`,
       [since],
     ),
     sql(
       `SELECT (screen_width::text || '×' || screen_height::text) AS name, COUNT(*)::INTEGER AS count
        FROM analytics_sessions
-       WHERE started_at >= $1::timestamptz AND screen_width > 0 AND screen_height > 0
+       WHERE started_at >= $1::timestamptz AND ${REAL_SESS} AND screen_width > 0 AND screen_height > 0
        GROUP BY screen_width, screen_height ORDER BY count DESC LIMIT 10`,
       [since],
     ),
     sql(
       `SELECT CASE WHEN country = '' THEN 'Unknown' ELSE country END AS name, COUNT(*)::INTEGER AS count
-       FROM analytics_sessions WHERE started_at >= $1::timestamptz
+       FROM analytics_sessions WHERE started_at >= $1::timestamptz AND ${REAL_SESS}
        GROUP BY 1 ORDER BY count DESC LIMIT 12`,
       [since],
     ),
     sql(
       `SELECT CASE WHEN timezone = '' THEN 'Unknown' ELSE timezone END AS name, COUNT(*)::INTEGER AS count
-       FROM analytics_sessions WHERE started_at >= $1::timestamptz
+       FROM analytics_sessions WHERE started_at >= $1::timestamptz AND ${REAL_SESS}
        GROUP BY 1 ORDER BY count DESC LIMIT 12`,
       [since],
     ),
     sql(
       `SELECT
-         COUNT(*) FILTER (WHERE lower(email) NOT LIKE '%@example.invalid' AND lower(email) NOT LIKE '%.invalid')::INTEGER AS total_users,
-         COUNT(*) FILTER (WHERE lower(email) LIKE '%@example.invalid' OR lower(email) LIKE '%.invalid')::INTEGER AS test_users,
-         COUNT(*) FILTER (WHERE plan = 'free')::INTEGER AS free_users,
-         COUNT(*) FILTER (WHERE plan = 'monthly')::INTEGER AS monthly_users,
-         COUNT(*) FILTER (WHERE plan = 'yearly')::INTEGER AS yearly_users
+         COUNT(*) FILTER (WHERE ${REAL_BARE})::INTEGER AS total_users,
+         COUNT(*) FILTER (WHERE ${EXCLUDED_BARE})::INTEGER AS excluded_users,
+         COUNT(*) FILTER (WHERE COALESCE(is_internal, FALSE) = TRUE)::INTEGER AS internal_users,
+         COUNT(*) FILTER (WHERE ${REAL_BARE} AND plan = 'free')::INTEGER AS free_users,
+         COUNT(*) FILTER (WHERE ${REAL_BARE} AND plan = 'monthly')::INTEGER AS monthly_users,
+         COUNT(*) FILTER (WHERE ${REAL_BARE} AND plan = 'yearly')::INTEGER AS yearly_users
        FROM users`,
     ),
-    sql("SELECT COUNT(*)::INTEGER AS count FROM users WHERE created_at >= $1::timestamptz AND lower(email) NOT LIKE '%@example.invalid' AND lower(email) NOT LIKE '%.invalid'", [since]),
+    sql(`SELECT COUNT(*)::INTEGER AS count FROM users WHERE created_at >= $1::timestamptz AND ${REAL_BARE}`, [since]),
     sql(
       `SELECT
          COUNT(*)::INTEGER AS total_estimates,
-         COALESCE(SUM(total_cents), 0)::BIGINT AS total_quoted_cents,
-         COALESCE(SUM(total_cents) FILTER (WHERE status IN ('accepted', 'invoiced') OR approved_at IS NOT NULL), 0)::BIGINT AS total_approved_cents,
-         COUNT(*) FILTER (WHERE created_at >= $1::timestamptz)::INTEGER AS estimates_in_range
-       FROM estimates`,
+         COALESCE(SUM(e.total_cents), 0)::BIGINT AS total_quoted_cents,
+         COALESCE(SUM(e.total_cents) FILTER (WHERE e.status IN ('accepted', 'invoiced') OR e.approved_at IS NOT NULL), 0)::BIGINT AS total_approved_cents,
+         COUNT(*) FILTER (WHERE e.created_at >= $1::timestamptz)::INTEGER AS estimates_in_range
+       FROM estimates e
+       JOIN users u ON u.id = e.owner_id
+       WHERE ${REAL_U}`,
       [since],
     ),
-    sql("SELECT status, COUNT(*)::INTEGER AS count, COALESCE(SUM(total_cents), 0)::BIGINT AS total_cents FROM estimates GROUP BY status ORDER BY count DESC"),
+    sql(
+      `SELECT e.status, COUNT(*)::INTEGER AS count, COALESCE(SUM(e.total_cents), 0)::BIGINT AS total_cents
+       FROM estimates e
+       JOIN users u ON u.id = e.owner_id
+       WHERE ${REAL_U}
+       GROUP BY e.status
+       ORDER BY count DESC`,
+    ),
     sql(
       `SELECT
          CASE
-           WHEN sent_via = 'sms' THEN 'Text'
-           WHEN sent_via = 'email' THEN 'Email'
-           WHEN sent_via = 'both' THEN 'Both'
+           WHEN e.sent_via = 'sms' THEN 'Text'
+           WHEN e.sent_via = 'email' THEN 'Email'
+           WHEN e.sent_via = 'both' THEN 'Both'
            ELSE 'Link / Unspecified'
          END AS channel,
          COUNT(*)::INTEGER AS count
-       FROM estimates
-       WHERE sent_at IS NOT NULL
+       FROM estimates e
+       JOIN users u ON u.id = e.owner_id
+       WHERE e.sent_at IS NOT NULL AND ${REAL_U}
        GROUP BY 1
        ORDER BY count DESC`,
     ),
@@ -417,7 +519,7 @@ export async function getOwnerOverview(rawRange = "7d") {
          COUNT(*) FILTER (WHERE e.created_at >= $1::timestamptz)::INTEGER AS month_free_estimates
        FROM estimates e
        JOIN users u ON u.id = e.owner_id
-       WHERE u.plan = 'free'`,
+       WHERE u.plan = 'free' AND ${REAL_U}`,
       [monthStart],
     ),
     sql(
@@ -425,7 +527,7 @@ export async function getOwnerOverview(rawRange = "7d") {
          SELECT u.id, COUNT(e.id) FILTER (WHERE e.created_at >= $1::timestamptz)::INTEGER AS used
          FROM users u
          LEFT JOIN estimates e ON e.owner_id = u.id
-         WHERE u.plan = 'free'
+         WHERE u.plan = 'free' AND ${REAL_U}
          GROUP BY u.id
        )
        SELECT
@@ -439,24 +541,101 @@ export async function getOwnerOverview(rawRange = "7d") {
     sql(
       `SELECT
          COUNT(*)::INTEGER AS total_invoices,
-         COUNT(*) FILTER (WHERE status = 'paid')::INTEGER AS paid_invoices,
-         COUNT(*) FILTER (WHERE status = 'unpaid')::INTEGER AS unpaid_invoices,
-         COALESCE(SUM(total_cents) FILTER (WHERE status = 'paid'), 0)::BIGINT AS paid_cents,
-         COALESCE(SUM(total_cents) FILTER (WHERE status = 'unpaid'), 0)::BIGINT AS unpaid_cents,
-         COUNT(*) FILTER (WHERE reminded_at IS NOT NULL)::INTEGER AS reminders_sent
-       FROM invoices`,
+         COUNT(*) FILTER (WHERE i.status = 'paid')::INTEGER AS paid_invoices,
+         COUNT(*) FILTER (WHERE i.status = 'unpaid')::INTEGER AS unpaid_invoices,
+         COALESCE(SUM(i.total_cents) FILTER (WHERE i.status = 'paid'), 0)::BIGINT AS paid_cents,
+         COALESCE(SUM(i.total_cents) FILTER (WHERE i.status = 'unpaid'), 0)::BIGINT AS unpaid_cents,
+         COUNT(*) FILTER (WHERE i.reminded_at IS NOT NULL)::INTEGER AS reminders_sent
+       FROM invoices i
+       JOIN users u ON u.id = i.owner_id
+       WHERE ${REAL_U}`,
     ),
-    sql("SELECT COUNT(*)::INTEGER AS count FROM saved_items"),
+    sql(
+      `SELECT COUNT(*)::INTEGER AS count
+       FROM saved_items si
+       JOIN users u ON u.id = si.owner_id
+       WHERE ${REAL_U}`,
+    ),
     sql("SELECT COUNT(*)::INTEGER AS count FROM demo_requests"),
     sql(
       `SELECT
-         (SELECT COUNT(DISTINCT visitor_id)::INTEGER FROM analytics_pageviews WHERE created_at >= $1::timestamptz) AS visitors,
-         (SELECT COUNT(*)::INTEGER FROM users WHERE created_at >= $1::timestamptz AND lower(email) NOT LIKE '%@example.invalid' AND lower(email) NOT LIKE '%.invalid') AS signups,
-         (SELECT COUNT(DISTINCT owner_id)::INTEGER FROM estimates WHERE created_at >= $1::timestamptz) AS created_estimate,
-         (SELECT COUNT(DISTINCT owner_id)::INTEGER FROM estimates WHERE sent_at IS NOT NULL AND sent_at >= $1::timestamptz) AS sent_estimate,
-         (SELECT COUNT(*)::INTEGER FROM analytics_events WHERE created_at >= $1::timestamptz AND event_name IN ('free_limit_hit', 'cta_upgrade')) AS hit_limit_or_upgrade,
-         (SELECT COUNT(*)::INTEGER FROM analytics_events WHERE created_at >= $1::timestamptz AND event_name = 'checkout_started') AS checkout_started,
-         (SELECT COUNT(*)::INTEGER FROM users WHERE plan IN ('monthly', 'yearly')) AS paid_subscribers`,
+         (SELECT COUNT(DISTINCT visitor_id)::INTEGER FROM analytics_pageviews WHERE created_at >= $1::timestamptz AND ${REAL_PV}) AS visitors,
+         (SELECT COUNT(*)::INTEGER FROM users WHERE created_at >= $1::timestamptz AND ${REAL_BARE}) AS signups,
+         (SELECT COUNT(DISTINCT e.owner_id)::INTEGER FROM estimates e JOIN users u ON u.id = e.owner_id WHERE e.created_at >= $1::timestamptz AND ${REAL_U}) AS created_estimate,
+         (SELECT COUNT(DISTINCT e.owner_id)::INTEGER FROM estimates e JOIN users u ON u.id = e.owner_id WHERE e.sent_at IS NOT NULL AND e.sent_at >= $1::timestamptz AND ${REAL_U}) AS sent_estimate,
+         (SELECT COUNT(*)::INTEGER FROM analytics_events WHERE created_at >= $1::timestamptz AND event_name IN ('free_limit_hit', 'cta_upgrade') AND ${REAL_EV}) AS hit_limit_or_upgrade,
+         (SELECT COUNT(*)::INTEGER FROM analytics_events WHERE created_at >= $1::timestamptz AND event_name = 'checkout_started' AND ${REAL_EV}) AS checkout_started,
+         (SELECT COUNT(*)::INTEGER FROM users WHERE plan IN ('monthly', 'yearly') AND ${REAL_BARE}) AS paid_subscribers`,
+      [since],
+    ),
+    // Funnel by source: generator visits
+    sql(
+      `SELECT
+         COALESCE(NULLIF(s.utm_source, ''), pv.utm_source, '') AS utm_source,
+         COALESCE(NULLIF(s.utm_medium, ''), pv.utm_medium, '') AS utm_medium,
+         COALESCE(NULLIF(s.utm_campaign, ''), pv.utm_campaign, '') AS utm_campaign,
+         COALESCE(NULLIF(s.referrer_host, ''), pv.referrer_host, '') AS referrer_host,
+         COUNT(DISTINCT pv.session_id)::INTEGER AS count
+       FROM analytics_pageviews pv
+       LEFT JOIN analytics_sessions s ON s.session_id = pv.session_id
+       WHERE pv.created_at >= $1::timestamptz
+         AND (pv.path = '/free-quote-generator' OR pv.path LIKE '/free-quote-generator/%')
+         AND (pv.user_id IS NULL OR pv.user_id NOT IN (${EXCLUDED_USER_IDS}))
+         AND (pv.session_id = '' OR pv.session_id NOT IN (${EXCLUDED_SESSIONS}))
+       GROUP BY 1, 2, 3, 4`,
+      [since],
+    ),
+    // Funnel by source: signup page views
+    sql(
+      `SELECT
+         COALESCE(NULLIF(s.utm_source, ''), pv.utm_source, '') AS utm_source,
+         COALESCE(NULLIF(s.utm_medium, ''), pv.utm_medium, '') AS utm_medium,
+         COALESCE(NULLIF(s.utm_campaign, ''), pv.utm_campaign, '') AS utm_campaign,
+         COALESCE(NULLIF(s.referrer_host, ''), pv.referrer_host, '') AS referrer_host,
+         COUNT(DISTINCT pv.session_id)::INTEGER AS count
+       FROM analytics_pageviews pv
+       LEFT JOIN analytics_sessions s ON s.session_id = pv.session_id
+       WHERE pv.created_at >= $1::timestamptz
+         AND pv.path = '/signup'
+         AND (pv.user_id IS NULL OR pv.user_id NOT IN (${EXCLUDED_USER_IDS}))
+         AND (pv.session_id = '' OR pv.session_id NOT IN (${EXCLUDED_SESSIONS}))
+       GROUP BY 1, 2, 3, 4`,
+      [since],
+    ),
+    // Funnel by source: generator_draft_started, generator_send_clicked, cta_upgrade/checkout_started
+    sql(
+      `SELECT
+         ev.event_name,
+         COALESCE(NULLIF(u.utm_source, ''), s.utm_source, '') AS utm_source,
+         COALESCE(NULLIF(u.utm_medium, ''), s.utm_medium, '') AS utm_medium,
+         COALESCE(NULLIF(u.utm_campaign, ''), s.utm_campaign, '') AS utm_campaign,
+         COALESCE(NULLIF(u.referrer_host, ''), s.referrer_host, '') AS referrer_host,
+         COUNT(DISTINCT COALESCE(NULLIF(ev.session_id, ''), CASE WHEN ev.user_id IS NOT NULL THEN 'u:' || ev.user_id::text ELSE 'e:' || ev.id::text END))::INTEGER AS count
+       FROM analytics_events ev
+       LEFT JOIN analytics_sessions s ON s.session_id = ev.session_id AND ev.session_id <> ''
+       LEFT JOIN users u ON u.id = ev.user_id
+       WHERE ev.created_at >= $1::timestamptz
+         AND ev.event_name IN ('generator_draft_started', 'generator_send_clicked', 'cta_upgrade', 'checkout_started')
+         AND (ev.user_id IS NULL OR ev.user_id NOT IN (${EXCLUDED_USER_IDS}))
+         AND (ev.session_id = '' OR ev.session_id NOT IN (${EXCLUDED_SESSIONS}))
+       GROUP BY 1, 2, 3, 4, 5`,
+      [since],
+    ),
+    // Funnel by source: signups, first estimate sent, paid
+    sql(
+      `SELECT
+         u.utm_source,
+         u.utm_medium,
+         u.utm_campaign,
+         u.referrer_host,
+         COUNT(*)::INTEGER AS signups,
+         COUNT(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM estimates e WHERE e.owner_id = u.id AND e.sent_at IS NOT NULL
+         ))::INTEGER AS first_estimate_sent,
+         COUNT(*) FILTER (WHERE u.plan IN ('monthly', 'yearly'))::INTEGER AS paid
+       FROM users u
+       WHERE u.created_at >= $1::timestamptz AND ${REAL_U}
+       GROUP BY u.utm_source, u.utm_medium, u.utm_campaign, u.referrer_host`,
       [since],
     ),
     sql(
@@ -464,9 +643,15 @@ export async function getOwnerOverview(rawRange = "7d") {
          u.id,
          u.business_name,
          u.email,
+         u.is_internal,
          u.plan,
          u.utm_source,
+         u.utm_medium,
+         u.utm_campaign,
          u.referrer_host,
+         u.landing_path,
+         u.internal_source,
+         u.internal_steps_json,
          u.created_at,
          COUNT(DISTINCT e.id) FILTER (WHERE e.created_at >= $1::timestamptz)::INTEGER AS estimates_this_month,
          COUNT(DISTINCT e.id)::INTEGER AS estimates_total,
@@ -495,6 +680,7 @@ export async function getOwnerOverview(rawRange = "7d") {
          '' AS label,
          created_at
        FROM analytics_pageviews
+       WHERE ${REAL_PV}
        ORDER BY created_at DESC
        LIMIT 40`,
     ),
@@ -508,10 +694,11 @@ export async function getOwnerOverview(rawRange = "7d") {
          label,
          created_at
        FROM analytics_events
+       WHERE ${REAL_EV}
        ORDER BY created_at DESC
        LIMIT 40`,
     ),
-    fetchStripeSummary(),
+    fetchStripeSummary(excludedSets),
   ]);
 
   const pv = pvSummaryRes[0] || {};
@@ -523,7 +710,6 @@ export async function getOwnerOverview(rawRange = "7d") {
   const inv = invTotalsRes[0] || {};
   const fn = funnelRes[0] || {};
 
-  // DB-derived MRR/ARR fallback when Stripe isn't configured or has 0 cached
   const dbMonthly = Number(ut.monthly_users || 0);
   const dbYearly = Number(ut.yearly_users || 0);
   const dbPaid = dbMonthly + dbYearly;
@@ -537,7 +723,6 @@ export async function getOwnerOverview(rawRange = "7d") {
     : dbMrrCents;
   const arrCents = mrrCents * 12;
 
-  // Merge entry & exit counts onto topPages
   const entryMap = new Map(landingPagesRes.map((r) => [r.path, Number(r.entries || 0)]));
   const exitMap = new Map(exitPagesRes.map((r) => [r.path, Number(r.exits || 0)]));
   const topPages = topPagesRes.map((r) => ({
@@ -550,7 +735,6 @@ export async function getOwnerOverview(rawRange = "7d") {
     exits: exitMap.get(r.path) || 0,
   }));
 
-  // Aggregate channels
   const channelMap = new Map();
   for (const row of sourcesRawRes) {
     const ch = classifyChannel(row.utm_source, row.referrer_host);
@@ -561,7 +745,6 @@ export async function getOwnerOverview(rawRange = "7d") {
   }
   const channels = Array.from(channelMap.values()).sort((a, b) => b.sessions - a.sessions);
 
-  // Merge traffic trend buckets (views, visitors, signups)
   const trendMap = new Map();
   for (const r of trendPvRes) {
     const key = new Date(r.bucket).toISOString();
@@ -580,14 +763,88 @@ export async function getOwnerOverview(rawRange = "7d") {
   }
   const trend = Array.from(trendMap.values()).sort((a, b) => a.bucket.localeCompare(b.bucket));
 
+  // Build source-split acquisition & conversion funnel
+  const sourceFunnelMap = new Map();
+  const getSourceBucket = (row) => {
+    const key = classifyOriginalSource(row);
+    let b = sourceFunnelMap.get(key);
+    if (!b) {
+      b = {
+        source: key,
+        generatorVisits: 0,
+        generatorDraftsStarted: 0,
+        generatorSendClicks: 0,
+        signupPageViews: 0,
+        signups: 0,
+        firstEstimateSent: 0,
+        upgradeClicks: 0,
+        paid: 0,
+      };
+      sourceFunnelMap.set(key, b);
+    }
+    return b;
+  };
+
+  for (const r of funnelGenVisitsRes) {
+    getSourceBucket(r).generatorVisits += Number(r.count || 0);
+  }
+  for (const r of funnelSignupViewsRes) {
+    getSourceBucket(r).signupPageViews += Number(r.count || 0);
+  }
+  for (const r of funnelEventsBySourceRes) {
+    const b = getSourceBucket(r);
+    const n = Number(r.count || 0);
+    if (r.event_name === "generator_draft_started") b.generatorDraftsStarted += n;
+    else if (r.event_name === "generator_send_clicked") b.generatorSendClicks += n;
+    else if (r.event_name === "cta_upgrade" || r.event_name === "checkout_started") b.upgradeClicks += n;
+  }
+  for (const r of funnelUsersBySourceRes) {
+    const b = getSourceBucket(r);
+    b.signups += Number(r.signups || 0);
+    b.firstEstimateSent += Number(r.first_estimate_sent || 0);
+    b.paid += Number(r.paid || 0);
+  }
+
+  const funnelBySource = Array.from(sourceFunnelMap.values()).sort((a, b) => {
+    const scoreA = a.paid * 1000 + a.signups * 100 + a.generatorVisits * 10 + a.signupPageViews;
+    const scoreB = b.paid * 1000 + b.signups * 100 + b.generatorVisits * 10 + b.signupPageViews;
+    return scoreB - scoreA || a.source.localeCompare(b.source);
+  });
+
+  const funnelTotals = funnelBySource.reduce(
+    (acc, r) => {
+      acc.generatorVisits += r.generatorVisits;
+      acc.generatorDraftsStarted += r.generatorDraftsStarted;
+      acc.generatorSendClicks += r.generatorSendClicks;
+      acc.signupPageViews += r.signupPageViews;
+      acc.signups += r.signups;
+      acc.firstEstimateSent += r.firstEstimateSent;
+      acc.upgradeClicks += r.upgradeClicks;
+      acc.paid += r.paid;
+      return acc;
+    },
+    {
+      generatorVisits: 0,
+      generatorDraftsStarted: 0,
+      generatorSendClicks: 0,
+      signupPageViews: 0,
+      signups: 0,
+      firstEstimateSent: 0,
+      upgradeClicks: 0,
+      paid: 0,
+    },
+  );
+
   // Build funnel with step-to-step conversion rates
   const funnelSteps = [
     { key: "visitors", label: "Visitors", count: Number(fn.visitors || 0) },
+    { key: "generator_visits", label: "Generator Visits", count: funnelTotals.generatorVisits },
+    { key: "generator_drafts_started", label: "Generator Drafts Started", count: funnelTotals.generatorDraftsStarted },
+    { key: "generator_send_clicks", label: "Generator Send Clicks", count: funnelTotals.generatorSendClicks },
+    { key: "signup_page_views", label: "Signup Page Views", count: funnelTotals.signupPageViews },
     { key: "signups", label: "Signups", count: Number(fn.signups || 0) },
-    { key: "created_estimate", label: "Created Estimate", count: Number(fn.created_estimate || 0) },
-    { key: "sent_estimate", label: "Sent Estimate", count: Number(fn.sent_estimate || 0) },
-    { key: "hit_limit", label: "Hit Limit / Upgrade Click", count: Number(fn.hit_limit_or_upgrade || 0) + Number(freeBuckets.used_limit || 0) },
-    { key: "checkout_started", label: "Started Checkout", count: Math.max(Number(fn.checkout_started || 0), stripeSummary.checkoutsStarted || 0) },
+    { key: "first_estimate_sent", label: "First Estimate Sent", count: funnelTotals.firstEstimateSent },
+    { key: "upgrade_clicks", label: "Upgrade Clicks", count: funnelTotals.upgradeClicks },
     { key: "paid", label: "Paid Subscriber", count: activePaid },
   ].map((step, idx, arr) => {
     const prev = idx > 0 ? arr[idx - 1].count : 0;
@@ -595,7 +852,6 @@ export async function getOwnerOverview(rawRange = "7d") {
     return { ...step, rate };
   });
 
-  // Merge live activity stream (most recent 50)
   const activity = [...recentPvRes, ...recentEvRes]
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
     .slice(0, 50)
@@ -622,7 +878,8 @@ export async function getOwnerOverview(rawRange = "7d") {
       uniqueVisitors: Math.max(Number(pv.unique_visitors || 0), Number(sess.unique_visitors || 0)),
       avgTimeOnSiteSeconds: Number(sess.avg_session_duration || pv.avg_page_duration || 0),
       totalSignups: Number(ut.total_users || 0),
-      testSignups: Number(ut.test_users || 0),
+      testSignups: Number(ut.excluded_users || 0),
+      internalSignups: Number(ut.internal_users || 0),
       signupsInRange: Number(signupsInRangeRes[0]?.count || 0),
       activePaidSubscribers: activePaid,
       mrrCents,
@@ -641,6 +898,8 @@ export async function getOwnerOverview(rawRange = "7d") {
     },
     trend,
     funnel: funnelSteps,
+    funnelTotals,
+    funnelBySource,
     acquisition: {
       channels,
       topReferrers: topRefRes.map((r) => ({ domain: r.domain, sessions: Number(r.sessions), visitors: Number(r.visitors) })),
@@ -695,20 +954,38 @@ export async function getOwnerOverview(rawRange = "7d") {
       savedPricesCount: Number(savedItemsRes[0]?.count || 0),
       demoRequestsCount: Number(demoReqRes[0]?.count || 0),
     },
-    users: usersListRes.map((u) => ({
-      id: u.id,
-      businessName: u.business_name,
-      email: u.email,
-      isTest: /@example\.invalid$/i.test(String(u.email || "")) || /\.invalid$/i.test(String(u.email || "")),
-      plan: u.plan,
-      utmSource: u.utm_source || "",
-      referrerHost: u.referrer_host || "",
-      estimatesThisMonth: Number(u.estimates_this_month || 0),
-      estimatesTotal: Number(u.estimates_total || 0),
-      invoicesTotal: Number(u.invoices_total || 0),
-      lastActive: u.last_active ? new Date(u.last_active).toISOString() : null,
-      createdAt: u.created_at ? new Date(u.created_at).toISOString() : null,
-    })),
+    users: usersListRes.map((u) => {
+      const isInternal = Boolean(u.is_internal);
+      const isTest = isTestEmail(u.email);
+      let internalSteps = [];
+      try {
+        const parsed = JSON.parse(u.internal_steps_json || "[]");
+        if (Array.isArray(parsed)) internalSteps = parsed;
+      } catch {
+        internalSteps = [];
+      }
+      return {
+        id: u.id,
+        businessName: u.business_name,
+        email: u.email,
+        isInternal,
+        isTest,
+        isExcluded: isInternal || isTest,
+        plan: u.plan,
+        utmSource: u.utm_source || "",
+        utmMedium: u.utm_medium || "",
+        utmCampaign: u.utm_campaign || "",
+        referrerHost: u.referrer_host || "",
+        landingPath: u.landing_path || "",
+        internalSource: u.internal_source || "",
+        internalSteps,
+        estimatesThisMonth: Number(u.estimates_this_month || 0),
+        estimatesTotal: Number(u.estimates_total || 0),
+        invoicesTotal: Number(u.invoices_total || 0),
+        lastActive: u.last_active ? new Date(u.last_active).toISOString() : null,
+        createdAt: u.created_at ? new Date(u.created_at).toISOString() : null,
+      };
+    }),
     audience: {
       devices: devicesRes.map((r) => ({ name: r.name, count: Number(r.count) })),
       browsers: browsersRes.map((r) => ({ name: r.name, count: Number(r.count) })),
@@ -733,6 +1010,19 @@ export function buildOwnerCsv(data) {
   push("KPI", "Total Signups", data.kpis.totalSignups, "Signups in Range", data.kpis.signupsInRange, "");
   push("KPI", "Active Paid Subscribers", data.kpis.activePaidSubscribers, "MRR ($)", (data.kpis.mrrCents / 100).toFixed(2), "ARR ($): " + (data.kpis.arrCents / 100).toFixed(2));
   push("KPI", "Free Estimates (This Month)", data.kpis.freeEstimatesThisMonth, "Free Estimates (Total)", data.kpis.freeEstimatesTotal, "");
+  push("", "", "", "", "", "");
+
+  push("FUNNEL BY SOURCE", "Source", "Gen Visits / Drafts / Send", "Signup Views / Signups", "1st Est Sent / Upgrade Clicks", "Paid");
+  for (const f of data.funnelBySource || []) {
+    push(
+      "FUNNEL",
+      f.source,
+      `${f.generatorVisits} / ${f.generatorDraftsStarted} / ${f.generatorSendClicks}`,
+      `${f.signupPageViews} / ${f.signups}`,
+      `${f.firstEstimateSent} / ${f.upgradeClicks}`,
+      f.paid,
+    );
+  }
   push("", "", "", "", "", "");
 
   push("TOP PAGES", "Path", "Views", "Unique Visitors", "Avg Duration (s)", "Avg Scroll (%)");

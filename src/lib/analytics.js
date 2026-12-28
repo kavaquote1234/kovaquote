@@ -1,9 +1,18 @@
 import crypto from "node:crypto";
 import { sql } from "./db.js";
 import { clientIp } from "./http.js";
+import {
+  internalStepFromParams,
+  isExcludedUser,
+  isInternalHost,
+  isInternalUtm,
+  mergeInternalSteps,
+} from "./accountFilter.js";
+
+const QA_UA_RE = /kovaquote[-_ ]?qa|kq[-_ ]?qa/i;
 
 const BOT_UA_RE =
-  /bot|crawler|spider|slurp|bingpreview|facebookexternalhit|facebot|headless|phantom|selenium|puppeteer|playwright|curl|wget|python-requests|python-urllib|go-http-client|okhttp|axios|node-fetch|undici|render|uptime|monitor|pingdom|datadog|statuscake|betterstack|lighthouse|pagespeed|gtmetrix|ahrefs|semrush|mj12bot|dotbot|bytespider|gptbot|claudebot|anthropic-ai|applebot|yandex|baidu|duckduckbot|sogou|exabot|ia_archiver|whatsapp|telegrambot|slackbot|discordbot|twitterbot|linkedinbot|pinterest/i;
+  /kovaquote[-_ ]?qa|kq[-_ ]?qa|bot|crawler|spider|slurp|bingpreview|facebookexternalhit|facebot|headless|phantom|selenium|puppeteer|playwright|curl|wget|python-requests|python-urllib|go-http-client|okhttp|axios|node-fetch|undici|render|uptime|monitor|pingdom|datadog|statuscake|betterstack|lighthouse|pagespeed|gtmetrix|ahrefs|semrush|mj12bot|dotbot|bytespider|gptbot|claudebot|anthropic-ai|applebot|yandex|baidu|duckduckbot|sogou|exabot|ia_archiver|whatsapp|telegrambot|slackbot|discordbot|twitterbot|linkedinbot|pinterest/i;
 
 const STATIC_EXT_RE = /\.(css|js|mjs|map|svg|png|jpe?g|webp|avif|gif|ico|woff2?|ttf|eot|webmanifest|xml|txt|pdf|zip)$/i;
 
@@ -38,8 +47,12 @@ export async function ensureAnalyticsTables() {
       timezone TEXT NOT NULL DEFAULT '',
       country TEXT NOT NULL DEFAULT '',
       ip_hash TEXT NOT NULL DEFAULT '',
-      is_returning BOOLEAN NOT NULL DEFAULT FALSE
+      is_returning BOOLEAN NOT NULL DEFAULT FALSE,
+      internal_source TEXT NOT NULL DEFAULT '',
+      internal_steps_json TEXT NOT NULL DEFAULT '[]'
     )`);
+    await sql("ALTER TABLE analytics_sessions ADD COLUMN IF NOT EXISTS internal_source TEXT NOT NULL DEFAULT ''");
+    await sql("ALTER TABLE analytics_sessions ADD COLUMN IF NOT EXISTS internal_steps_json TEXT NOT NULL DEFAULT '[]'");
     await sql(`CREATE TABLE IF NOT EXISTS analytics_pageviews (
       id SERIAL PRIMARY KEY,
       pageview_key TEXT UNIQUE,
@@ -92,6 +105,14 @@ export async function ensureAnalyticsTables() {
 
 export function resetAnalyticsTableCache() {
   cache.kovaAnalyticsReady = undefined;
+}
+
+export function isQaRequest(request) {
+  if (!request || !request.headers) return false;
+  const qaHeader = String(request.headers.get("x-kovaquote-qa") || "").trim().toLowerCase();
+  if (qaHeader === "1" || qaHeader === "true") return true;
+  const ua = request.headers.get("user-agent") || "";
+  return QA_UA_RE.test(ua);
 }
 
 export function isBotUserAgent(ua) {
@@ -170,9 +191,9 @@ function extractReferrerHost(referrer) {
   const raw = cleanStr(referrer, 500);
   if (!raw) return "";
   try {
-    const u = new URL(raw);
+    const u = raw.includes("://") ? new URL(raw) : new URL("https://" + raw);
     const host = u.hostname.toLowerCase().replace(/^www\./, "");
-    if (host === "kovaquote.com" || host === "localhost" || host === "127.0.0.1") return "";
+    if (isInternalHost(host)) return "";
     return host.slice(0, 120);
   } catch {
     return "";
@@ -200,6 +221,7 @@ function hashIp(request) {
 
 export async function ingestBeacon(request, payload, user = null) {
   const ua = request.headers.get("user-agent") || "";
+  if (isQaRequest(request)) return { ignored: true, reason: "qa" };
   if (isBotUserAgent(ua)) return { ignored: true, reason: "bot" };
   if (!payload || typeof payload !== "object") return { ignored: true, reason: "invalid" };
 
@@ -214,18 +236,53 @@ export async function ingestBeacon(request, payload, user = null) {
   await ensureAnalyticsTables();
 
   const userId = user?.id ? Number(user.id) : null;
+  if (isExcludedUser(user)) {
+    if (userId) {
+      await sql(
+        "UPDATE analytics_sessions SET user_id = COALESCE(user_id, $1) WHERE session_id = $2",
+        [userId, sessionId],
+      ).catch(() => {});
+    }
+    return { ignored: true, reason: "excluded_user" };
+  }
   const pageviewKey = cleanStr(payload.pvk, 64);
 
   if (type === "pageview") {
     const queryString = cleanStr(payload.qs, 300);
     const pageTitle = cleanStr(payload.title, 200);
     const referrer = cleanStr(payload.ref, 500);
-    const referrerHost = extractReferrerHost(referrer);
-    const utmSource = cleanStr(payload.utm_source, 100).toLowerCase();
-    const utmMedium = cleanStr(payload.utm_medium, 100).toLowerCase();
-    const utmCampaign = cleanStr(payload.utm_campaign, 120);
-    const utmContent = cleanStr(payload.utm_content, 120);
-    const utmTerm = cleanStr(payload.utm_term, 120);
+    const firstRefHost = extractReferrerHost(payload.first_ref || "");
+    const referrerHost = firstRefHost || extractReferrerHost(referrer);
+
+    const rawUtmSource = cleanStr(payload.utm_source, 100).toLowerCase();
+    const rawUtmMedium = cleanStr(payload.utm_medium, 100).toLowerCase();
+    const rawUtmCampaign = cleanStr(payload.utm_campaign, 120);
+    const rawInternal = isInternalUtm(rawUtmSource, rawUtmMedium);
+
+    const firstUtmSource = cleanStr(payload.first_utm_source, 100).toLowerCase();
+    const firstUtmMedium = cleanStr(payload.first_utm_medium, 100).toLowerCase();
+    const firstUtmCampaign = cleanStr(payload.first_utm_campaign, 120);
+    const firstValid = Boolean(firstUtmSource && !isInternalUtm(firstUtmSource, firstUtmMedium));
+
+    const utmSource = firstValid ? firstUtmSource : rawInternal ? "" : rawUtmSource;
+    const utmMedium = firstValid ? firstUtmMedium : rawInternal ? "" : rawUtmMedium;
+    const utmCampaign = firstValid ? firstUtmCampaign : rawInternal ? "" : rawUtmCampaign;
+    const utmContent = rawInternal ? "" : cleanStr(payload.utm_content, 120);
+    const utmTerm = rawInternal ? "" : cleanStr(payload.utm_term, 120);
+
+    const stepFromPayload = cleanStr(payload.internal_source, 90);
+    const computedStep =
+      stepFromPayload ||
+      internalStepFromParams({
+        utmSource: rawUtmSource,
+        utmMedium: rawUtmMedium,
+        utmCampaign: rawUtmCampaign,
+        path,
+      });
+    const payloadSteps = Array.isArray(payload.internal_steps) ? payload.internal_steps : [];
+    const internalSteps = mergeInternalSteps(payloadSteps, computedStep);
+    const internalSource = computedStep || (internalSteps.length ? internalSteps[internalSteps.length - 1] : "");
+    const internalStepsJson = JSON.stringify(internalSteps);
     const screenWidth = cleanInt(payload.sw, 0, 10000);
     const screenHeight = cleanInt(payload.sh, 0, 10000);
     const language = cleanStr(payload.lang, 32);
@@ -247,19 +304,27 @@ export async function ingestBeacon(request, payload, user = null) {
         entry_path, exit_path, pageviews_count, referrer, referrer_host,
         utm_source, utm_medium, utm_campaign, utm_content, utm_term,
         device_type, browser, os, screen_width, screen_height,
-        language, timezone, country, ip_hash, is_returning
+        language, timezone, country, ip_hash, is_returning,
+        internal_source, internal_steps_json
       ) VALUES (
         $1, $2, $3, NOW(), NOW(), 0,
         $4, $4, 1, $5, $6,
         $7, $8, $9, $10, $11,
         $12, $13, $14, $15, $16,
-        $17, $18, $19, $20, $21
+        $17, $18, $19, $20, $21,
+        $22, $23
       )
       ON CONFLICT (session_id) DO UPDATE SET
         last_seen_at = NOW(),
         exit_path = EXCLUDED.exit_path,
         pageviews_count = analytics_sessions.pageviews_count + 1,
         user_id = COALESCE(analytics_sessions.user_id, EXCLUDED.user_id),
+        referrer_host = CASE WHEN analytics_sessions.referrer_host <> '' THEN analytics_sessions.referrer_host ELSE EXCLUDED.referrer_host END,
+        utm_source = CASE WHEN analytics_sessions.utm_source <> '' THEN analytics_sessions.utm_source ELSE EXCLUDED.utm_source END,
+        utm_medium = CASE WHEN analytics_sessions.utm_source <> '' THEN analytics_sessions.utm_medium ELSE EXCLUDED.utm_medium END,
+        utm_campaign = CASE WHEN analytics_sessions.utm_source <> '' THEN analytics_sessions.utm_campaign ELSE EXCLUDED.utm_campaign END,
+        internal_source = CASE WHEN EXCLUDED.internal_source <> '' THEN EXCLUDED.internal_source ELSE analytics_sessions.internal_source END,
+        internal_steps_json = CASE WHEN EXCLUDED.internal_steps_json <> '[]' THEN EXCLUDED.internal_steps_json ELSE analytics_sessions.internal_steps_json END,
         duration_seconds = GREATEST(
           analytics_sessions.duration_seconds,
           EXTRACT(EPOCH FROM (NOW() - analytics_sessions.started_at))::INTEGER
@@ -270,6 +335,7 @@ export async function ingestBeacon(request, payload, user = null) {
         utmSource, utmMedium, utmCampaign, utmContent, utmTerm,
         device_type, browser, os, screenWidth, screenHeight,
         language, timezone, country, ipHash, isReturning,
+        internalSource, internalStepsJson,
       ],
     );
 
@@ -374,6 +440,7 @@ export function trackServerEvent(request, { userId = null, eventName, path = "",
   if (!eventName) return;
   try {
     if (request) {
+      if (isQaRequest(request)) return;
       const ua = request.headers.get("user-agent") || "";
       if (isBotUserAgent(ua) && eventName === "estimate_public_viewed") return;
     }

@@ -273,7 +273,11 @@ export function renderAuthPage({ mode, error, notice, values = {}, resetLink = "
     ? `<input type="hidden" name="utm_source" value="${escapeHtml(values.utm_source || "")}" data-source-field="utm_source">
         <input type="hidden" name="utm_medium" value="${escapeHtml(values.utm_medium || "")}" data-source-field="utm_medium">
         <input type="hidden" name="utm_campaign" value="${escapeHtml(values.utm_campaign || "")}" data-source-field="utm_campaign">
-        <input type="hidden" name="referrer_host" value="${escapeHtml(values.referrer_host || "")}" data-source-field="referrer_host">`
+        <input type="hidden" name="referrer_host" value="${escapeHtml(values.referrer_host || "")}" data-source-field="referrer_host">
+        <input type="hidden" name="landing_path" value="${escapeHtml(values.landing_path || "")}" data-source-field="landing_path">
+        <input type="hidden" name="internal_source" value="${escapeHtml(values.internal_source || "")}" data-source-field="internal_source">
+        <input type="hidden" name="internal_steps" value="${escapeHtml(values.internal_steps || "")}" data-source-field="internal_steps">
+        <input type="hidden" name="kq_sid" value="" data-source-field="kq_sid">`
     : "";
   const body = `
     <div class="auth-card card">
@@ -329,7 +333,10 @@ export function renderAuthPage({ mode, error, notice, values = {}, resetLink = "
 function usageBanner(usage) {
   if (!usage || usage.limit == null) return "";
   if (usage.atLimit) {
-    return `<div class="banner banner-red">You have used all ${usage.limit} free estimates this month. <a href="/pricing">See Monthly $19 and Yearly $149</a>.</div>`;
+    return `<div class="banner banner-red usage-upgrade-banner" role="status"><span>You have used all ${usage.limit} free estimates this month. Upgrade for unlimited estimates (${monthlyPriceLabel()} or ${yearlyPriceLabel()}).</span> <a href="/pricing" class="btn btn-primary btn-sm" data-track="cta_upgrade">Upgrade plan</a></div>`;
+  }
+  if (usage.remaining === 1) {
+    return `<div class="banner banner-amber usage-upgrade-banner" role="status"><span>Free plan · ${usage.used} of ${usage.limit} estimates used this month (1 left).</span> <a href="/pricing" class="link-underlined" data-track="cta_upgrade"><strong>Upgrade for unlimited (${monthlyPriceLabel()} or ${yearlyPriceLabel()})</strong></a></div>`;
   }
   return `<div class="usage-chip">Free plan · ${usage.used} of ${usage.limit} estimates used this month</div>`;
 }
@@ -1890,14 +1897,17 @@ export function renderLimitPage({ user, usage, billingReady = false }) {
     <div class="card empty-state">
       <h1>Free plan limit reached</h1>
       <p class="page-lead">${FREE_PLAN_SHORT}. You have used ${usage.used} of ${usage.limit} this month.</p>
-      <p class="page-lead">Monthly is ${monthlyPriceLabel()}. Yearly is ${yearlyPriceLabel()}. ${billingReady ? "Upgrade to keep writing estimates." : "Paid checkout is not connected yet."}</p>
+      <p class="page-lead">Upgrade to Pro for unlimited estimates and invoices: ${monthlyPriceLabel()} or ${yearlyPriceLabel()}.</p>
       ${
         billingReady
           ? `<div class="btn-stack">
-              <form method="POST" action="/billing/checkout"><input type="hidden" name="plan" value="monthly"><button class="btn btn-primary btn-full" type="submit">Upgrade to Monthly</button></form>
-              <form method="POST" action="/billing/checkout"><input type="hidden" name="plan" value="yearly"><button class="btn btn-secondary btn-full" type="submit">Upgrade to Yearly</button></form>
+              <form method="POST" action="/billing/checkout"><input type="hidden" name="plan" value="monthly"><button class="btn btn-primary btn-full" type="submit" data-track="cta_upgrade">Upgrade to Monthly (${monthlyPriceLabel()})</button></form>
+              <form method="POST" action="/billing/checkout"><input type="hidden" name="plan" value="yearly"><button class="btn btn-secondary btn-full" type="submit" data-track="cta_upgrade">Upgrade to Yearly (${yearlyPriceLabel()})</button></form>
             </div>`
-          : `<a href="/pricing" class="btn btn-primary">See pricing</a>`
+          : `<div class="btn-stack">
+              <a href="/pricing" class="btn btn-primary btn-full" data-track="cta_upgrade">View Pro plans (${monthlyPriceLabel()} or ${yearlyPriceLabel()})</a>
+              <a href="/" class="btn btn-secondary btn-full">Back to estimates</a>
+            </div>`
       }
     </div>`;
   return layout({ title: "Free plan limit", user, body, narrow: true });

@@ -1133,3 +1133,16 @@ h2 { font-size: clamp(28px, 4vw, 42px); line-height: 1.05; }
 .public-built-with { margin-top: 18px; text-align: center; font-size: 0.85rem; color: #5c564c; }
 .generator-draft-offer { margin: 12px 0 16px; padding: 12px 14px; border: 1px solid #d9d3c7; border-radius: 12px; background: #fff; }
 @media print { .public-built-with { display: none !important; } }
+
+.usage-upgrade-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.btn-sm {
+  padding: 7px 14px;
+  font-size: 14px;
+  min-height: 36px;
+}

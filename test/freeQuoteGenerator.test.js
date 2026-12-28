@@ -138,8 +138,9 @@ describe("free quote generator and public footer", () => {
     assert.ok(view.status === 204 || view.status === 200, String(view.status));
     const view2 = await send("/api/t", { method: "POST", headers: { "user-agent": "Mozilla/5.0 KovaQuoteTest" }, json: { type: "pageview", sid: "sid-gen-2", vid: "vid-gen-2", pvk: "pvk-gen-2", path: "/signup", utm_source: "site", utm_medium: "generator" } });
     assert.ok(view2.status === 204 || view2.status === 200, String(view2.status));
-    await signup("real-owner-count@example.com");
+    await signup("real-owner-count@northstarplumbing.org");
     await signup("qa-marked@example.invalid");
+    await signup("qa-example@example.com");
 
     const login = await send("/owner/login", { method: "POST", form: { passcode: process.env.OWNER_DASHBOARD_KEY } });
     const ownerCookie = (login.headers.get("set-cookie") || "").match(/kq_owner_session=[^;]+/)?.[0] || "";
@@ -147,16 +148,15 @@ describe("free quote generator and public footer", () => {
     const overview = await send("/api/owner/overview?range=all", { cookie: ownerCookie });
     assert.equal(overview.status, 200);
     const data = JSON.parse(overview.text);
-    const utms = data.acquisition?.utms || data.utms || [];
     const blob = JSON.stringify(data);
     assert.match(blob, /quote_footer/);
-    assert.match(blob, /generator/);
     const testUser = (data.users || []).find((u) => u.email === "qa-marked@example.invalid");
-    const realUser = (data.users || []).find((u) => u.email === "real-owner-count@example.com");
+    const exampleUser = (data.users || []).find((u) => u.email === "qa-example@example.com");
+    const realUser = (data.users || []).find((u) => u.email === "real-owner-count@northstarplumbing.org");
     assert.equal(testUser?.isTest, true);
+    assert.equal(exampleUser?.isTest, true);
     assert.equal(realUser?.isTest, false);
-    assert.ok(Number(data.kpis.testSignups) >= 1);
-    const counted = await sql("SELECT COUNT(*)::int AS n FROM users WHERE lower(email) NOT LIKE '%@example.invalid' AND lower(email) NOT LIKE '%.invalid'");
-    assert.equal(Number(data.kpis.totalSignups), Number(counted[0].n));
+    assert.ok(Number(data.kpis.testSignups) >= 2);
+    assert.equal(Number(data.kpis.totalSignups), 1);
   });
 });

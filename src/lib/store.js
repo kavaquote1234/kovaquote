@@ -88,7 +88,7 @@ function safeJsonObject(value, fallback = null) {
 }
 
 const USER_COLUMNS =
-  "id, email, business_name, business_phone, business_email, service_trade, default_tax_bps, default_expiry_days, default_terms, onboarding_step, onboarding_completed_at, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, payment_methods, esignature_default, onboarding_dismissed, next_doc_number, plan, timezone, timezone_confirmed, logo_data_url, stripe_customer_id, stripe_subscription_id, utm_source, utm_medium, utm_campaign, referrer_host, created_at";
+  "id, email, business_name, business_phone, business_email, service_trade, default_tax_bps, default_expiry_days, default_terms, onboarding_step, onboarding_completed_at, message_settings, payment_instructions, pay_venmo, pay_cashapp, pay_paypal, pay_zelle, pay_links, payment_methods, esignature_default, onboarding_dismissed, next_doc_number, plan, timezone, timezone_confirmed, logo_data_url, stripe_customer_id, stripe_subscription_id, is_internal, utm_source, utm_medium, utm_campaign, referrer_host, landing_path, internal_source, internal_steps_json, created_at";
 
 function publicUser(row) {
   if (!row) return null;
@@ -121,10 +121,14 @@ function publicUser(row) {
     logo_data_url: row.logo_data_url || "",
     stripe_customer_id: row.stripe_customer_id || "",
     stripe_subscription_id: row.stripe_subscription_id || "",
+    is_internal: asBool(row.is_internal),
     utm_source: row.utm_source || "",
     utm_medium: row.utm_medium || "",
     utm_campaign: row.utm_campaign || "",
     referrer_host: row.referrer_host || "",
+    landing_path: row.landing_path || "",
+    internal_source: row.internal_source || "",
+    internal_steps: safeJsonArray(row.internal_steps_json),
     created_at: asIso(row.created_at),
   };
 }
@@ -317,11 +321,18 @@ export async function createUser({ email, password, businessName, source = {} })
 
   const passwordHash = hashPassword(cleanPassword);
   const recoveryCode = generateRecoveryCode();
+  const cleanLanding = cleanText(source.landing_path || "", 240).split("?")[0].split("#")[0];
+  const safeLanding = cleanLanding.startsWith("/") ? cleanLanding : "";
+  const cleanInternal = cleanSourceValue(source.internal_source, 90);
+  const stepsArr = Array.isArray(source.internal_steps)
+    ? source.internal_steps.map((s) => cleanSourceValue(s, 90)).filter(Boolean).slice(0, 12)
+    : [];
   const rows = await sql(
     `INSERT INTO users (
       email, password_hash, business_name, plan, timezone, timezone_confirmed, recovery_code_hash,
-      utm_source, utm_medium, utm_campaign, referrer_host
-    ) VALUES ($1, $2, $3, 'free', '', FALSE, $4, $5, $6, $7, $8) RETURNING ${USER_COLUMNS}`,
+      utm_source, utm_medium, utm_campaign, referrer_host,
+      landing_path, internal_source, internal_steps_json
+    ) VALUES ($1, $2, $3, 'free', '', FALSE, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING ${USER_COLUMNS}`,
     [
       cleanEmail,
       passwordHash,
@@ -331,6 +342,9 @@ export async function createUser({ email, password, businessName, source = {} })
       cleanSourceValue(source.utm_medium),
       cleanSourceValue(source.utm_campaign),
       cleanReferrerHost(source.referrer_host),
+      safeLanding,
+      cleanInternal,
+      JSON.stringify(stepsArr),
     ],
   );
   return { created: true, user: publicUser(rows[0]), recoveryCode };

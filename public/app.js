@@ -1,28 +1,94 @@
 (function () {
+  function isInternalUtm(src, med) {
+    const s = String(src || "").trim().toLowerCase();
+    const m = String(med || "").trim().toLowerCase();
+    if (!s || s === "product") return false;
+    if (s === "site" || s === "internal") return true;
+    if (s === "seo" && (!m || m === "content")) return true;
+    return false;
+  }
+
   function readSource() {
     const params = new URLSearchParams(window.location.search);
     const stored = {};
     try {
-      Object.assign(stored, JSON.parse(sessionStorage.getItem("kq_signup_source") || "{}"));
+      Object.assign(stored, JSON.parse(localStorage.getItem("kq_first_touch") || "{}"));
+    } catch {
+      // Ignore unreadable local storage.
+    }
+    try {
+      const sess = JSON.parse(sessionStorage.getItem("kq_signup_source") || "{}");
+      if (!stored.utm_source && sess.utm_source && !isInternalUtm(sess.utm_source, sess.utm_medium)) {
+        stored.utm_source = sess.utm_source;
+        stored.utm_medium = sess.utm_medium || "";
+        stored.utm_campaign = sess.utm_campaign || "";
+      }
+      if (!stored.referrer_host && sess.referrer_host) stored.referrer_host = sess.referrer_host;
+      if (!stored.landing_path && sess.landing_path) stored.landing_path = sess.landing_path;
+      if (!stored.internal_source && sess.internal_source) stored.internal_source = sess.internal_source;
+      if ((!stored.internal_steps || !stored.internal_steps.length) && Array.isArray(sess.internal_steps)) {
+        stored.internal_steps = sess.internal_steps;
+      }
     } catch {
       // Ignore unreadable session storage.
     }
+
+    const urlSrc = params.get("utm_source") || "";
+    const urlMed = params.get("utm_medium") || "";
+    const urlCamp = params.get("utm_campaign") || "";
+    const urlInternal = isInternalUtm(urlSrc, urlMed);
+    const storedExternal = stored.utm_source && !isInternalUtm(stored.utm_source, stored.utm_medium);
+
+    const steps = Array.isArray(stored.internal_steps) ? stored.internal_steps.slice() : [];
+    let internalSource = stored.internal_source || "";
+    if (urlInternal) {
+      const step =
+        urlSrc.toLowerCase() === "site"
+          ? (urlMed || params.get("from") || "site").toLowerCase()
+          : urlSrc.toLowerCase() === "seo"
+            ? urlCamp ? "seo:" + urlCamp.toLowerCase() : "seo"
+            : (urlCamp || urlMed || "internal").toLowerCase();
+      if (step && steps.indexOf(step) < 0) steps.push(step);
+      internalSource = step || internalSource;
+    } else if ((params.get("from") || "").toLowerCase() === "generator") {
+      if (steps.indexOf("generator") < 0) steps.push("generator");
+      internalSource = internalSource || "generator";
+    }
+
+    let kqSid = "";
+    try {
+      const rawSid = sessionStorage.getItem("kq_sid") || "";
+      kqSid = rawSid.split(":")[0] || "";
+    } catch {
+      kqSid = "";
+    }
+
     const next = {
-      utm_source: params.get("utm_source") || stored.utm_source || "",
-      utm_medium: params.get("utm_medium") || stored.utm_medium || "",
-      utm_campaign: params.get("utm_campaign") || stored.utm_campaign || "",
+      utm_source: storedExternal ? stored.utm_source : urlInternal ? "" : urlSrc,
+      utm_medium: storedExternal ? stored.utm_medium || "" : urlInternal ? "" : urlMed,
+      utm_campaign: storedExternal ? stored.utm_campaign || "" : urlInternal ? "" : urlCamp,
       referrer_host: stored.referrer_host || "",
+      landing_path: stored.landing_path || window.location.pathname || "/",
+      internal_source: internalSource,
+      internal_steps: steps.length ? JSON.stringify(steps) : "",
+      kq_sid: kqSid,
     };
     if (!next.referrer_host && document.referrer) {
       try {
-        const host = new URL(document.referrer).hostname;
-        if (host && host !== window.location.hostname) next.referrer_host = host;
+        const host = new URL(document.referrer).hostname.toLowerCase().replace(/^www\./, "");
+        const selfHost = window.location.hostname.toLowerCase().replace(/^www\./, "");
+        if (host && host !== selfHost && host !== "kovaquote.com" && !host.endsWith(".kovaquote.com")) {
+          next.referrer_host = host;
+        }
       } catch {
         next.referrer_host = "";
       }
     }
     try {
-      sessionStorage.setItem("kq_signup_source", JSON.stringify(next));
+      sessionStorage.setItem("kq_signup_source", JSON.stringify({
+        ...next,
+        internal_steps: steps,
+      }));
     } catch {
       // Signup still works if storage is blocked.
     }
@@ -32,10 +98,16 @@
     });
     document.querySelectorAll('a[href="/signup"], a[href^="/signup?"]').forEach((link) => {
       const href = new URL(link.getAttribute("href"), window.location.origin);
-      ["utm_source", "utm_medium", "utm_campaign"].forEach((key) => {
-        if (next[key] && !href.searchParams.get(key)) href.searchParams.set(key, next[key]);
-      });
-      link.setAttribute("href", href.pathname + href.search);
+      const linkSrc = href.searchParams.get("utm_source") || "";
+      const linkMed = href.searchParams.get("utm_medium") || "";
+      if (next.utm_source && (!linkSrc || isInternalUtm(linkSrc, linkMed))) {
+        href.searchParams.set("utm_source", next.utm_source);
+        if (next.utm_medium) href.searchParams.set("utm_medium", next.utm_medium);
+        else href.searchParams.delete("utm_medium");
+        if (next.utm_campaign) href.searchParams.set("utm_campaign", next.utm_campaign);
+        else href.searchParams.delete("utm_campaign");
+        link.setAttribute("href", href.pathname + href.search);
+      }
     });
   }
   readSource();

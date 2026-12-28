@@ -88,6 +88,21 @@
   var depositEl = document.getElementById("gen-deposit");
   var sampleNote = document.getElementById("gen-sample-note");
   var usingSample = true;
+  var draftStartedTracked = false;
+  try {
+    draftStartedTracked = sessionStorage.getItem("kq_gen_draft_started") === "1";
+  } catch (e) {}
+
+  function trackDraftStarted() {
+    if (draftStartedTracked) return;
+    draftStartedTracked = true;
+    try {
+      sessionStorage.setItem("kq_gen_draft_started", "1");
+    } catch (e) {}
+    if (typeof window.kqTrack === "function") {
+      window.kqTrack("generator_draft_started", tradeEl.value || "", { trade: tradeEl.value || "" });
+    }
+  }
 
   function addLine(item) {
     if (linesEl.children.length >= MAX_LINES) return;
@@ -137,6 +152,7 @@
     remove.addEventListener("click", function () {
       row.remove();
       usingSample = false;
+      trackDraftStarted();
       render();
       save();
     });
@@ -296,11 +312,13 @@
   document.getElementById("gen-add-line").addEventListener("click", function () {
     addLine();
     usingSample = false;
+    trackDraftStarted();
     render();
     save();
   });
   root.addEventListener("input", function (e) {
     if (e.target && e.target.closest && e.target.closest("[data-gen-line]")) usingSample = false;
+    trackDraftStarted();
     render();
     save();
   });
@@ -313,5 +331,8 @@
   });
   document.getElementById("gen-send").addEventListener("click", function () {
     save();
+    if (typeof window.kqTrack === "function") {
+      window.kqTrack("generator_send_clicked", tradeEl.value || "", { trade: tradeEl.value || "" });
+    }
   });
 })();

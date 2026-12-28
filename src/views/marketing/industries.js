@@ -1,5 +1,6 @@
 import { marketingShell } from "../marketingShell.js";
 import { screenPicture, orgJsonLdObject, breadcrumbJsonLd } from "./helpers.js";
+import { renderRelatedSeoBand } from "./seoContent.js";
 import { canonicalBaseUrl } from "../../lib/config.js";
 import { escapeHtml } from "../../lib/security.js";
 
@@ -1559,12 +1560,15 @@ export function renderIndustryPage(slug) {
     </section>
   `;
 
+  const relatedBand = renderRelatedSeoBand(trade.slug, `Related ${trade.name.toLowerCase()} guides and templates`);
+  const fullBodyHtml = relatedBand ? bodyHtml + relatedBand : bodyHtml;
+
   return marketingShell({
     title: trade.metaTitle,
     description: trade.metaDesc,
     canonicalPath: `/industries/${trade.slug}`,
     currentPath: `/industries/${trade.slug}`,
-    bodyHtml,
+    bodyHtml: fullBodyHtml,
     jsonLd: [
       orgJsonLdObject(base),
       breadcrumbJsonLd([

@@ -146,6 +146,17 @@ export function renderOwnerDashboardPage() {
       </div>
     </section>
 
+    <!-- 3b. Funnel by Original Source -->
+    <section class="section card" aria-label="Funnel by Original Source">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Funnel by Original Source</h2>
+          <p class="card-sub">Generator visits through paid conversion, split by first-touch external source (internal and test accounts excluded)</p>
+        </div>
+      </div>
+      <div class="table-wrap" id="funnel-by-source-table"></div>
+    </section>
+
     <!-- 4. Subscribers & Revenue (DB + Live Stripe) -->
     <section class="section card" aria-label="Subscribers and Revenue">
       <div class="card-head">
