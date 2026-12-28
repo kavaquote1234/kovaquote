@@ -368,7 +368,17 @@ export async function ingestBeacon(request, payload, user = null) {
           $8, $9, $10, $11, $12,
           NOW(), 0, 0, NOW()
         )
-        ON CONFLICT (pageview_key) DO NOTHING`,
+        ON CONFLICT (pageview_key) DO UPDATE SET
+          query_string = EXCLUDED.query_string,
+          page_title = EXCLUDED.page_title,
+          referrer = EXCLUDED.referrer,
+          referrer_host = EXCLUDED.referrer_host,
+          utm_source = EXCLUDED.utm_source,
+          utm_medium = EXCLUDED.utm_medium,
+          utm_campaign = EXCLUDED.utm_campaign,
+          user_id = COALESCE(analytics_pageviews.user_id, EXCLUDED.user_id),
+          duration_seconds = GREATEST(analytics_pageviews.duration_seconds, EXCLUDED.duration_seconds),
+          max_scroll_pct = GREATEST(analytics_pageviews.max_scroll_pct, EXCLUDED.max_scroll_pct)`,
         [
           pageviewKey, sessionId, visitorId, userId, path, queryString, pageTitle,
           referrer, referrerHost, utmSource, utmMedium, utmCampaign,
@@ -408,7 +418,7 @@ export async function ingestBeacon(request, payload, user = null) {
         [dur, scroll, userId, pageviewKey],
       );
       // The closing beacon can arrive before the pageview insert commits.
-      // Keep the duration on a stub row; the later insert uses ON CONFLICT DO NOTHING.
+      // Keep the duration on a stub row; the later pageview insert fills in its attribution.
       if (!updated.length) {
         await sql(
           `INSERT INTO analytics_pageviews (

@@ -908,8 +908,9 @@ export async function getOwnerOverview(rawRange = "7d") {
        COALESCE(s.screen_height, 0) AS screen_height,
        COALESCE(s.country, '') AS country,
        COALESCE(s.interacted, FALSE) AS interacted,
-       CASE WHEN s.session_id IS NOT NULL AND ${LIKELY_BOT.replaceAll("analytics_sessions.", "s.").replace(/(?<![.\w])(webdriver|screen_width|screen_height|device_type|interacted|duration_seconds|pageviews_count)\b/g, "s.$1")} THEN TRUE ELSE FALSE END AS likely_bot,
-       CASE WHEN s.user_id IS NOT NULL AND s.user_id IN (${EXCLUDED_USER_IDS}) THEN TRUE ELSE FALSE END AS internal_account
+       COALESCE(NULLIF(pv.utm_campaign, ''), NULLIF(s.utm_campaign, ''), '') AS utm_campaign,
+       CASE WHEN pv.session_id <> '' AND pv.session_id IN (${LIKELY_BOT_SESSIONS}) THEN TRUE ELSE FALSE END AS likely_bot,
+       CASE WHEN (pv.user_id IS NOT NULL AND pv.user_id IN (${EXCLUDED_USER_IDS})) OR (pv.session_id <> '' AND pv.session_id IN (${EXCLUDED_SESSIONS})) THEN TRUE ELSE FALSE END AS internal_account
      FROM analytics_pageviews pv
      LEFT JOIN analytics_sessions s ON s.session_id = pv.session_id
      WHERE pv.path = '/'
@@ -921,6 +922,7 @@ export async function getOwnerOverview(rawRange = "7d") {
   const homepageVisits = homepageVisitRows.map((row) => ({
     landedAt: new Date(row.created_at).toISOString(),
     source: row.source || "Direct",
+    utmCampaign: row.utm_campaign || "",
     device: row.device_type || "",
     browser: row.browser || "",
     os: row.os || "",

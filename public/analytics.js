@@ -318,7 +318,7 @@
 
   // Early checkpoints so a visit shorter than the first interval still records
   // time on page if the closing beacon is dropped (common in mobile and in-app browsers).
-  var checkpoints = [3000, 8000, 15000];
+  var checkpoints = [3000, 8000];
   for (var ci = 0; ci < checkpoints.length; ci++) {
     setTimeout(function () {
       if (document.visibilityState === "visible") flush("heartbeat", false);
@@ -346,6 +346,12 @@
       visibleSince = 0;
     }
     flush("leave", true);
+  });
+
+  document.addEventListener("resume", function () {
+    if (!visibleSince && document.visibilityState === "visible") {
+      visibleSince = Date.now();
+    }
   });
 
   window.addEventListener("pagehide", function () {
